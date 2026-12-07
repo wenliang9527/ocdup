@@ -1,8 +1,8 @@
-using System.Reflection;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using ModelContextProtocol.Protocol;
+using Ocdup;
 using Ocdup.Cli;
 
 const string HelpText = """
@@ -52,7 +52,9 @@ if (args.Length > 0 && args[0].Equals("doctor", StringComparison.OrdinalIgnoreCa
 // MCP 客户端经 stdio 启动时不会带任何参数，这两个入口只对人工/脚本可见。
 if (args.Length > 0 && args[0] is "--version" or "-V" or "version")
 {
-    Console.WriteLine($"ocdup {VersionText()}");
+    // P1-13：版本行带 MVID 前 8 位——「升级生效没」可直接比对两份部署（同 version 不同
+    // 内容的兜底判据）。publish.cmd 冒烟回显自然带上。
+    Console.WriteLine($"ocdup {VersionText()} (mvid {BuildInfo.MvidShort()})");
     return 0;
 }
 
@@ -93,8 +95,4 @@ builder.Services
 await builder.Build().RunAsync();
 return 0;
 
-static string VersionText()
-{
-    var v = Assembly.GetExecutingAssembly().GetName().Version;
-    return v is null ? "0.0.0" : $"{v.Major}.{v.Minor}.{v.Build}";
-}
+static string VersionText() => BuildInfo.VersionShort();

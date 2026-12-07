@@ -33,6 +33,8 @@ public static class BackendTools
 
             var sb = new StringBuilder();
             sb.AppendLine($"OpenOCD: running on {cfg.Host}:{cfg.Port}");
+            // P1-13（audit-2026-12-07）：构建指纹——「升级到底生效没有」从猜变成一句话。
+            sb.AppendLine($"ocdup build: {BuildInfo.VersionShort()} (mvid {BuildInfo.MvidShort()})");
             sb.AppendLine($"version: {(version.Length == 0 ? "(no version reported)" : version)}");
             if (BackendSession.Instance.LastBackendNote is { Length: > 0 } note)
                 sb.AppendLine($"backend: {note}");
@@ -82,7 +84,7 @@ public static class BackendTools
     }
 
     /// <summary>targets 输出优先用一行式摘要（省 token）；解析失败回退原始表格。</summary>
-    private static string FormatTargets(string rawTargets) =>
+    internal static string FormatTargets(string rawTargets) =>
         rawTargets.Length == 0
             ? "(none - is target_cfg set in ocd.json?)"
             : Parsing.TrySummarizeTargets(rawTargets) ?? rawTargets;
@@ -133,15 +135,45 @@ public static class BackendTools
         try
         {
             return await IdentifyTools.TryIdentifyAsync(cfg, "0xE0042000", timeout.Token).ConfigureAwait(false)
-                ?? "chip identity: unavailable (the target did not answer - check power/SWD wiring; " +
-                   "retry mcp__ocdup__identify_chip once the board answers)";
+                ?? IdentifyOfflineNote();
         }
         catch (Exception ex) when (ex is OperationCanceledException or BackendException)
         {
-            return "chip identity: unavailable (the read timed out or the control channel dropped - " +
-                   "the connection itself is fine; retry mcp__ocdup__identify_chip later)";
+            return IdentifyDroppedNote();
         }
     }
+
+    // ---- connect 附带探测的降级文案（纯函数，单测钉契约——e2e 覆盖不到这些超时分支）----
+
+    /// <summary>目标不应答（读到 null 应答）时的降级行。</summary>
+    internal static string IdentifyOfflineNote() =>
+        "chip identity: unavailable (the target did not answer - check power/SWD wiring; " +
+        "retry mcp__ocdup__identify_chip once the board answers)";
+
+    /// <summary>读超时或通道作废时的降级行（连接本身没坏，与上面的断电场景区分）。</summary>
+    internal static string IdentifyDroppedNote() =>
+        "chip identity: unavailable (the read timed out or the control channel dropped - " +
+        "the connection itself is fine; retry mcp__ocdup__identify_chip later)";
+
+    /// <summary>identify 报 target mismatch 时跳过 flash 布局探测的说明行。</summary>
+    internal static string FlashLayoutSkippedMismatch() =>
+        "flash layout: skipped - the identify above reports a target mismatch (the running target_cfg does not " +
+        "match the chip on the board). Switch first - e.g. set_target AT32F403A per the mismatch line - " +
+        "then flash_info will report real banks.";
+
+    /// <summary>后端没报任何 flash bank（target cfg 无 flash 驱动）时的说明行。</summary>
+    internal static string FlashLayoutNoBanks() =>
+        "flash layout: the backend reported no flash banks with the current target_cfg. " +
+        "SWD reads (identify / read_memory) still work; flashing needs a target cfg with a flash driver - " +
+        "see \"target_presets\" in ocd.json and set_target (show_config lists what is configured).";
+
+    /// <summary>flash 布局正常形态。</summary>
+    internal static string FlashLayoutOk(string banks) => "flash layout:\n" + banks;
+
+    /// <summary>flash 布局探测异常时的降级行（带后端首行错误）。</summary>
+    internal static string FlashLayoutUnavailable(string firstLine) =>
+        $"flash layout: unavailable ({firstLine}) - the connection itself is fine; " +
+        "retry mcp__ocdup__flash_info later.";
 
     /// <summary>
     /// connect 成功后的 best-effort flash 布局探测（v0.4.0/v0.4.1）：复用 FlashTools 的
@@ -153,9 +185,7 @@ public static class BackendTools
     private static async Task<string> AutoFlashInfoAsync(OcdConfig cfg, CancellationToken ct, bool targetMismatch)
     {
         if (targetMismatch)
-            return "flash layout: skipped - the identify above reports a target mismatch (the running target_cfg does not " +
-                   "match the chip on the board). Switch first - e.g. set_target AT32F403A per the mismatch line - " +
-                   "then flash_info will report real banks.";
+            return FlashLayoutSkippedMismatch();
 
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(TimeSpan.FromSeconds(3));
@@ -163,16 +193,12 @@ public static class BackendTools
         {
             var banks = (await FlashTools.BanksAfterProbeAsync(cfg, timeout.Token).ConfigureAwait(false)).Trim();
             if (banks.Length == 0)
-                return "flash layout: the backend reported no flash banks with the current target_cfg. " +
-                       "SWD reads (identify / read_memory) still work; flashing needs a target cfg with a flash driver - " +
-                       "see \"target_presets\" in ocd.json and set_target (show_config lists what is configured).";
-            return "flash layout:\n" + banks;
+                return FlashLayoutNoBanks();
+            return FlashLayoutOk(banks);
         }
         catch (Exception ex) when (ex is OperationCanceledException or BackendException)
         {
-            var first = ex.Message.Split('\n')[0];
-            return $"flash layout: unavailable ({first}) - the connection itself is fine; " +
-                   "retry mcp__ocdup__flash_info later.";
+            return FlashLayoutUnavailable(ex.Message.Split('\n')[0]);
         }
     }
 

@@ -34,16 +34,20 @@ public static class ExecTools
         {
             var output = (await BackendSession.Instance.ExecuteAsync(cfg, command, startIfNeeded: true, ct, op: OpNames.Halt)).Trim();
             var regs = await CoreRegsReportAsync(cfg, ct).ConfigureAwait(false);
-            return $"halt issued ({command}).\n" +
-                   (output.Length == 0 ? "(no output - check the target state with status)" : output) +
-                   (regs.Length == 0 ? "" : $"\n{regs}") +
-                   "\nnext: read/write now works reliably; call resume when done.";
+            return FormatHaltReport(command, output, regs);
         }
         catch (BackendException ex)
         {
             return ex.Message;
         }
     }
+
+    /// <summary>halt 报告组装（纯函数，单测钉契约——含「next:」行动指引行）。</summary>
+    internal static string FormatHaltReport(string command, string output, string regs) =>
+        $"halt issued ({command}).\n" +
+        (output.Length == 0 ? "(no output - check the target state with status)" : output) +
+        (regs.Length == 0 ? "" : $"\n{regs}") +
+        "\nnext: read/write now works reliably; call resume when done.";
 
     /// <summary>
     /// halt 后 best-effort 回读核心寄存器（PC/LR/SP/xPSR）："程序跑飞在哪"一步定位——
@@ -63,8 +67,9 @@ public static class ExecTools
             {
                 var output = await BackendSession.Instance
                     .ExecuteAsync(cfg, $"reg {reg}", startIfNeeded: false, timeout.Token, op: OpNames.Halt).ConfigureAwait(false);
-                if (Parsing.ParseRegValue(output) is { } value)
-                    parts.Add($"{reg}={Parsing.Hex(value)}");
+                var line = CoreRegLine(reg, output);
+                if (line.Length > 0)
+                    parts.Add(line);
             }
             catch (Exception ex) when (ex is OperationCanceledException or BackendException)
             {
@@ -72,8 +77,16 @@ public static class ExecTools
             }
         }
 
-        return parts.Count == 0 ? "" : "core registers: " + string.Join("  ", parts);
+        return FormatCoreRegs(parts);
     }
+
+    /// <summary>单寄存器行组装（纯函数）：裸 reg 输出 → "pc=0x08005896"，解析不出返回空串。</summary>
+    internal static string CoreRegLine(string reg, string rawOutput) =>
+        Parsing.ParseRegValue(rawOutput) is { } value ? $"{reg}={Parsing.Hex(value)}" : "";
+
+    /// <summary>核心寄存器整行组装（纯函数）：全空 = 目标完全不应答，报告里整行省略。</summary>
+    internal static string FormatCoreRegs(List<string> parts) =>
+        parts.Count == 0 ? "" : "core registers: " + string.Join("  ", parts);
 
     [McpServerTool(Name = "resume")]
     [Description(
@@ -133,13 +146,17 @@ public static class ExecTools
         {
             var output = (await BackendSession.Instance.ExecuteAsync(cfg, $"reset {m}", startIfNeeded: true, ct, op: OpNames.Reset)).Trim();
             var regs = m == "halt" ? await CoreRegsReportAsync(cfg, ct).ConfigureAwait(false) : "";
-            return $"reset {m} issued.\n" +
-                   (output.Length == 0 ? "(no output)" : output) +
-                   (regs.Length == 0 ? "" : $"\n{regs}");
+            return FormatResetReport(m, output, regs);
         }
         catch (BackendException ex)
         {
             return ex.Message;
         }
     }
+
+    /// <summary>reset 报告组装（纯函数；仅 mode=halt 附带核心寄存器回读）。</summary>
+    internal static string FormatResetReport(string mode, string output, string regs) =>
+        $"reset {mode} issued.\n" +
+        (output.Length == 0 ? "(no output)" : output) +
+        (regs.Length == 0 ? "" : $"\n{regs}");
 }

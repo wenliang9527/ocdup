@@ -282,7 +282,9 @@ const ok = (cond, label, extra) => {
     ok(r.entries.find((e) => e.seq === 5).payload === '😀', 'T10 截断按码点(代理对不劈开)', r.entries.find((e) => e.seq === 5))
     ok(c[6].payload.length === 512 && c[6].tool === 'flash_write', 'T10 默认 max=512', c[6] && c[6].payload.length)
     r = await call('/api/ocdup-log', { method: 'GET', url: '/?since=0&compact=1&max=999999' })
-    ok(r.entries.find((e) => e.seq === 7).payload.length === 4096, 'T10 max 上限 4096', r.entries.find((e) => e.seq === 7).payload.length)
+    // v1.6.0：入库二次截断 STORED_TEXT_MAX=2048——5000 字符源在环里只活 2048。
+    // compact 的 max 上限 4096 保留为防御（payload >4096 已不存在，钳制不再可观测）。
+    ok(r.entries.find((e) => e.seq === 7).payload.length === 2048, 'T10 入库截断到 STORED_TEXT_MAX(2048)', r.entries.find((e) => e.seq === 7).payload.length)
 
     // T11 导出 jsonl/csv + 方法守卫
     const rJsonl = await callRaw('/api/ocdup-log/export', { method: 'GET', url: '/api/ocdup-log/export?format=jsonl' })

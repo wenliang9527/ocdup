@@ -124,11 +124,17 @@ function intEnv(name, fallback) {
   return Number.isFinite(raw) && raw > 0 ? Math.floor(raw) : fallback
 }
 
-const MAX_ENTRIES = intEnv('DSH_OCDUP_PANEL_MAX_ENTRIES', 5000)           // 内存环上限
+const MAX_ENTRIES = intEnv('DSH_OCDUP_PANEL_MAX_ENTRIES', 2000)           // 内存环上限(v1.6.0: 5000→2000)
 const POLL_MS = intEnv('DSH_OCDUP_PANEL_POLL_MS', 400)                    // 尾随轮询间隔
 const FIRST_TAIL_BYTES = intEnv('DSH_OCDUP_PANEL_FIRST_TAIL', 256 * 1024) // 首次只读尾部窗口
 const MAX_LINE_CHARS = intEnv('DSH_OCDUP_PANEL_MAX_LINE', 1024 * 1024)    // 单行保护
 const DEFAULT_FIRST = intEnv('DSH_OCDUP_PANEL_FIRST_LIMIT', 300)          // 首屏返回条数
+// v1.6.0（audit-2026-12-07 P1-9）：Host 进程内存上界三件——单条入库二次截断、
+// 环默认 5000→2000、无人访问时巡检降频。原最坏值 5000 条 × 1MB 单行 ≈ 40MB UTF-16
+// 且与面板是否打开无关；改后 ≈ 2000×2KB ≈ 8MB 确定性上界（len 仍记日志原始体积）。
+const STORED_TEXT_MAX = intEnv('DSH_OCDUP_PANEL_STORED_TEXT', 2048)       // 入库单条 text 截断（渲染只取最近 300 行）
+const IDLE_POLL_MS = intEnv('DSH_OCDUP_PANEL_IDLE_POLL_MS', 2000)         // 无人访问时的巡检间隔
+const IDLE_AFTER_MS = intEnv('DSH_OCDUP_PANEL_IDLE_AFTER_MS', 3 * 60 * 1000) // 距上次 HTTP 访问超过此时长视为无人看
 // 裁剪滞后量:超过 MAX_ENTRIES+TRIM_SLACK 才裁一次,把搬移成本摊薄。
 const TRIM_SLACK = MAX_ENTRIES >= 256 ? Math.min(64, MAX_ENTRIES >> 4) : 0
 
@@ -302,13 +308,16 @@ module.exports = {
         // 非字符串原样透传会让客户端 e.text.length / e.tool.toLowerCase() 直接崩
         const toolText = typeof rec.tool === 'string' ? rec.tool : (rec.tool == null ? '' : safeText(rec.tool))
         const bodyText = typeof rec.text === 'string' ? rec.text : (rec.text == null ? '' : safeText(rec.text))
+        // v1.6.0：入库二次截断（环是 Host 进程常驻内存；渲染侧只取最近 300 行，2KB/条足够；
+        // ocdup 侧 text 本就截 4000 字符，这里再砍一半）。len 保持日志原始体积，不受影响。
+        const storedText = bodyText.length > STORED_TEXT_MAX ? bodyText.slice(0, STORED_TEXT_MAX) : bodyText
         entries.push({
           seq,
           id: rec.id,
           tool: toolText,
           dir,
           hex: rec.rawHex || '',
-          text: bodyText,
+          text: storedText,
           tag: rec.portTag || '',
           ts: rec.timestamp || '',
           len,
@@ -431,7 +440,18 @@ module.exports = {
     }
 
     tail()
-    const timer = setInterval(tail, POLL_MS)
+    // v1.6.0：巡检降频——环只服务 HTTP 路由，没人访问时 400ms 巡检是纯空转。
+    // setTimeout 链替代 setInterval 支持双档节奏：3 分钟内有访问按 POLL_MS，
+    // 无人看降到 IDLE_POLL_MS。访问经 noteAccess() 续期；teardown 同步 clearTimeout。
+    let lastRequestAtMs = Date.now()
+    const noteAccess = () => { lastRequestAtMs = Date.now() }
+    let timer = null
+    const scheduleTail = () => {
+      tail()
+      const active = Date.now() - lastRequestAtMs < IDLE_AFTER_MS
+      timer = setTimeout(scheduleTail, active ? POLL_MS : Math.max(IDLE_POLL_MS, POLL_MS))
+    }
+    timer = setTimeout(scheduleTail, POLL_MS)
 
     const view = () => ({
       cmd: stats.cmd, rsp: stats.rsp, sys: stats.sys, err: stats.err, log: stats.log,
@@ -463,6 +483,7 @@ module.exports = {
       path: ROUTE,
       async handler(req, res) {
         try {
+          noteAccess()
           if (req.method !== 'GET') {
             jsonResponse(res, 405, { ok: false, error: 'GET only' })
             return
@@ -496,6 +517,7 @@ module.exports = {
       path: ROUTE_CLEAR,
       async handler(req, res) {
         try {
+          noteAccess()
           if (req.method !== 'POST') {
             jsonResponse(res, 405, { ok: false, error: 'POST only' })
             return
@@ -524,6 +546,7 @@ module.exports = {
       path: ROUTE_ROTATED,
       async handler(req, res) {
         try {
+          noteAccess()
           if (req.method !== 'POST') {
             jsonResponse(res, 405, { ok: false, error: 'POST only' })
             return
@@ -593,6 +616,7 @@ module.exports = {
       path: ROUTE_BACKEND,
       async handler(req, res) {
         try {
+          noteAccess()
           if (req.method !== 'POST') {
             jsonResponse(res, 405, { ok: false, error: 'POST only' })
             return
@@ -622,6 +646,7 @@ module.exports = {
       path: ROUTE_TARGET,
       async handler(req, res) {
         try {
+          noteAccess()
           if (req.method !== 'POST') {
             jsonResponse(res, 405, { ok: false, error: 'POST only' })
             return
@@ -646,6 +671,7 @@ module.exports = {
       path: ROUTE_EXPORT,
       async handler(req, res) {
         try {
+          noteAccess()
           if (req.method !== 'GET') {
             jsonResponse(res, 405, { ok: false, error: 'GET only' })
             return
@@ -675,6 +701,7 @@ module.exports = {
       path: ROUTE_HELP,
       async handler(req, res) {
         try {
+          noteAccess()
           if (req.method !== 'GET') {
             jsonResponse(res, 405, { ok: false, error: 'GET only' })
             return
@@ -703,6 +730,7 @@ module.exports = {
       path: ROUTE_MCP,
       async handler(req, res) {
         try {
+          noteAccess()
           if (req.method === 'GET') {
             jsonResponse(res, 200, { ok: true, mcp: mcpState() })
             return
@@ -735,7 +763,7 @@ module.exports = {
     }), 'dsh-ocdup-panel: ' + ROUTE_MCP)
 
     return () => {
-      clearInterval(timer)
+      clearTimeout(timer)
       reset()
     }
   },

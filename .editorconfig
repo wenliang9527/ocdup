@@ -1,0 +1,28 @@
+# P1-12（audit-2026-12-07）：基础格式约定。只约束编辑器行为，不做构建期强制
+# （EnforceCodeStyleInBuild 未开）——0 警告门禁在 Directory.Build.props 里。
+root = true
+
+[*]
+charset = utf-8
+insert_final_newline = true
+trim_trailing_whitespace = true
+
+[*.{cs}]
+indent_style = space
+indent_size = 4
+
+[*.{js,mjs,cjs,ts,json}]
+indent_style = space
+indent_size = 2
+
+[*.{yml,yaml}]
+indent_style = space
+indent_size = 2
+
+# cmd 脚本 OEM 解析（publish.cmd 头注释在案），CRLF + 无 BOM 由 charset 管
+[*.{cmd,bat}]
+end_of_line = crlf
+trim_trailing_whitespace = true
+
+[*.md]
+trim_trailing_whitespace = false  # 行尾双空格是 markdown 硬换行语法

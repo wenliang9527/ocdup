@@ -1,0 +1,10 @@
+<Project>
+
+  <!-- P1-12（audit-2026-12-07）：build 0 警告此前只靠纪律维持，没有任何机制保住它。
+       全树 warn-as-error 后，「新警告 = 构建失败」，0 警告从习惯变成门禁。
+       .editorconfig 只管基础格式约定，不做构建期格式强制（EnforceCodeStyleInBuild 不开）。 -->
+  <PropertyGroup>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+  </PropertyGroup>
+
+</Project>
