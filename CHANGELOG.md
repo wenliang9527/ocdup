@@ -6,6 +6,15 @@ README 的「项目状态」只保留里程碑与最近三版摘要，**每批�
 
 格式说明：新批在最上；每批标题带版本与落地日期（早期条目日期缺考的不标注）。
 
+## v0.4.51（2026-12-07）P2 杂项批（docs/audit-2026-12-07.md P2-16/17/18/19/20）
+
+- **P2-16** SvdTools 缓存加条目上限 `MaxCachedSvds=4`（按 mtime 最旧淘汰，批 C8 同款教训不碰 Keys.First()）——与 ELF 缓存 `MaxCachedElves=8` 策略对齐，消「同程序两套缓存策略」维护陷阱。
+- **P2-17** 断链文案证据纪律一致性：`The command WAS dispatched to OpenOCD` → `was handed to the control channel`——cmd 落账先于写 socket，写失败边界上「已下发」是过度断言；字节是否出门以回读/重试定案（e2e 未钉该句，零漂移）。
+- **P2-18** `docs/panel-ui/` 10 张 v1.3.x 截图（0.9MB）从「无引用孤儿」转为 dsh 面板 README 的版本演进视觉索引。
+- **P2-19** `global.json` 钉 SDK 8.0.421（rollForward latestFeature）+ `measure_tools.py` 路径可被 `OCDUP_DLL` 覆盖（与 e2e 同款约定，消 Debug 硬编码隐式耦合）。
+- **P2-20** `.gitignore` 清理历史会话残留规则（`%SystemDrive%/`、`undefined/`）。
+- 门禁：build 0 警告 / 502 单测 / e2e 55 段 exit 0 / 预算 15,799 ≤ 25,500。
+
 ## v0.4.50（2026-12-07）两段式描述批（docs/audit-2026-12-07.md P2-15，预算重构）
 
 - **工具描述两段式**：30 个工具的 `[Description]` 收敛为「一句能力 + 关键闸门/结论指针」；判定词表/闸门条件/真机边界/工作流细节**原文逐字**迁入 `HelpCatalog`（30 条，零信息丢失），新 `help` 元工具按名取用（无参 = 一行式目录；带名 = 完整契约 + 反射组装的参数表）。

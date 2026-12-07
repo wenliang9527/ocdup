@@ -440,3 +440,7 @@ GET /api/ocdup-log/mcp           # MCP 条目启停状态;POST {enabled:bool} �
 
 - 安装:`deploy.cmd`(+`web`)+ 两个 profile 的 `cordis.patch.yml` insert 块,重启 DSH。
 - 卸载:删除上述部署目录 + patch.yml 里的 insert 块,重启 DSH。
+
+## 历史截图（docs/panel-ui/）
+
+界面演进的关键形态截图存档在 [docs/panel-ui/](../../docs/panel-ui/)（v1.3.1→v1.3.7 共 10 张，约 0.9 MB：dock 布局/链路行/空态/响应式断点等）——audit-2026-12-07 P2-18 起从「无引用孤儿」转为版本演进的视觉索引；当前 UI 以实际渲染为准。

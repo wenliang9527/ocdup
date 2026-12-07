@@ -120,12 +120,14 @@ public sealed class BackendSession
             if (!IsReplaySafe(op))
             {
                 // v0.4.40（现场实战 session cad81f）：「可能已生效」的歧义收窄成确定性证据——
-                // 命令记录（cmd）在发出前落流量日志，响应（rsp）没来 = 命令确实已下发、
-                // 效果未确认；写类操作重连后回读才能定案。附已知故障 hint（KnownIssues）。
+                // 命令记录（cmd）在发出前落流量日志，响应（rsp）没来 = 命令已移交控制通道；
+                // P2-17（audit-2026-12-07）措辞降级：cmd 落账先于写 socket，写失败边界上
+                // 「已下发」是过度断言——字节是否出门以回读/重试定案，不把推测包装成证据。
+                // 附已知故障 hint（KnownIssues）。
                 var hint = KnownIssues.HintFor(ex.Message);
                 throw new BackendException(
                     $"ERROR: the control channel failed while running '{command}': {ex.Message}. " +
-                    "The command WAS dispatched to OpenOCD (the traffic log has its record without a matching reply), " +
+                    "The command was handed to the control channel (the traffic log has its record without a matching reply), " +
                     "but its effect is unconfirmed - it was NOT replayed; call connect and retry, " +
                     "and for writes read the value back to confirm it stuck." +
                     (hint is null ? "" : "\n" + hint), ex);

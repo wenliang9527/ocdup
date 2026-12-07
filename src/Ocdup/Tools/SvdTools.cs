@@ -20,6 +20,10 @@ public static class SvdTools
 {
     private static readonly object Sync = new();
     private static readonly Dictionary<string, (DateTime MtimeUtc, SvdDevice Device)> Cache = new(StringComparer.OrdinalIgnoreCase);
+    // P2-16（audit-2026-12-07）：与 ELF 缓存的 MaxCachedElves=8 策略对齐——同一程序两套
+    // 缓存策略不一致是维护陷阱。实际每会话只载 1-2 个 SVD，上限只是防「同进程反复换 SVD」
+    // 的无界增长（此前只有 mtime 失效、无条目上限）。
+    private const int MaxCachedSvds = 4;
     private static SvdDevice? _latest;
 
     [McpServerTool(Name = "load_svd")]
@@ -243,6 +247,12 @@ public static class SvdTools
         var parsed = SvdFile.ParseFile(resolvedPath);
         lock (Sync)
         {
+            if (Cache.Count >= MaxCachedSvds && !Cache.ContainsKey(resolvedPath))
+            {
+                // 按 mtime 最旧淘汰（批 C8 同款教训：不能用 Keys.First() 当「最旧」）
+                var oldest = Cache.MinBy(kv => kv.Value.MtimeUtc).Key;
+                Cache.Remove(oldest);
+            }
             Cache[resolvedPath] = (mtime, parsed);
         }
         return parsed;

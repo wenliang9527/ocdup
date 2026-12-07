@@ -6,7 +6,9 @@
 """
 import json, subprocess, sys, os
 
-DLL = os.path.join(os.path.dirname(__file__), "..", "src", "Ocdup", "bin", "Debug", "net8.0", "Ocdup.dll")
+# P2-19（audit-2026-12-07）：路径可被 OCDUP_DLL 覆盖（与 e2e 同款约定），
+# 不再隐式依赖「CI 先 build Debug」——换配置/换输出路径时显式指即可。
+DLL = os.environ.get("OCDUP_DLL") or os.path.join(os.path.dirname(__file__), "..", "src", "Ocdup", "bin", "Debug", "net8.0", "Ocdup.dll")
 
 budget = None
 args = sys.argv[1:]
