@@ -10,7 +10,7 @@ namespace Ocdup.Tools;
 public static class ConfigTools
 {
     [McpServerTool(Name = "show_config")]
-    [Description("Show the effective Ocdup settings (probe/target configs, command port, permissions) and where each value comes from: machine defaults, ocd.json, or session changes. Use this to answer \"why is this setting in effect?\". Set reload=true to re-read ocd.json from disk after editing it.")]
+    [Description("Show the effective settings (probe/target cfg, port, permissions) and each value's source; reload=true re-reads ocd.json from disk.")]
     public static string ShowConfig(
         [Description("Re-read ocd.json from disk instead of the startup snapshot (default false).")] bool reload = false)
     {
@@ -20,12 +20,7 @@ public static class ConfigTools
     }
 
     [McpServerTool(Name = "set_permissions")]
-    [Description(
-        "Change permission settings at RUNTIME (no ocd.json edit needed). Gated by allow_set_permissions (default false - " +
-        "loosening permissions is the human's decision, this key is that authorization; a BLOCKED answer means it is not enabled). " +
-        "Pass only the settings you want to change; path whitelists (flash_allowed_paths / dump_allowed_paths) and probe/target " +
-        "config are NOT settable here - only via ocd.json. " +
-        "Runtime changes are lost on show_config reload=true or a server restart. See show_config afterwards to confirm.")]
+    [Description("Change permission settings at runtime - opt-in via allow_set_permissions (default false; loosening permissions is the human's call). Path whitelists and probe/target cfg are not settable here.")]
     public static string SetPermissions(
         [Description("Master switch: block all target-changing operations.")] bool? readOnly = null,
         [Description("Gate for write_memory.")] bool? allowMemoryWrite = null,

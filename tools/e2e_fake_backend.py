@@ -524,9 +524,10 @@ def main():
             "identify_chip", "flash_info", "flash_write", "verify_image", "flash_erase_sector",
             "load_svd", "read_peripheral_register", "write_peripheral_register",
             "set_target", "list_variables", "read_variable", "write_variable",
+            "help",  # P2-15:两段式描述的取用端(v0.4.50 起,工具面 30→31)
         }
         assert set(tools) == EXPECTED_TOOLS, \
-            "tools/list must register exactly the 30-tool surface; diff: %s" % (
+            "tools/list must register exactly the 31-tool surface; diff: %s" % (
                 {"missing": sorted(EXPECTED_TOOLS - set(tools)), "extra": sorted(set(tools) - EXPECTED_TOOLS)},)
 
         banner("show_config")

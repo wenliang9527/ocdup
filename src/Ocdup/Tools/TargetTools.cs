@@ -16,12 +16,7 @@ namespace Ocdup.Tools;
 public static class TargetTools
 {
     [McpServerTool(Name = "set_target")]
-    [Description(
-        "Switch the OpenOCD target_cfg to an entry from \"target_presets\" in ocd.json and restart the backend " +
-        "(target_cfg is an openocd startup argument, so switching means restarting openocd - it only restarts the " +
-        "backend ocdup itself started). Use it when identify_chip reports a 'target mismatch' line: the identified " +
-        "family is in target_presets but the running target_cfg is a different chip. Read-only sessions are blocked. " +
-        "Pass 'list' to see the configured presets.")]
+    [Description("Switch the target_cfg to a 'target_presets' entry and restart the ocdup-started backend - the fix for a 'target mismatch' from connect/identify. Blocked by read_only; 'list' shows presets.")]
     public static async Task<string> SetTarget(
         [Description("Preset name from ocd.json's \"target_presets\" (case-insensitive), or 'list'.")] string name,
         CancellationToken ct = default)

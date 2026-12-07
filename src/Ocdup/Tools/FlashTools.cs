@@ -15,7 +15,7 @@ namespace Ocdup.Tools;
 public static class FlashTools
 {
     [McpServerTool(Name = "flash_info")]
-    [Description("List the flash banks the backend knows (driver, base address, size). Read-only. Requires a running backend - call connect first if this fails. Probes every flash bank first, because auto-sized target cfgs (FLASH_SIZE=0, e.g. the generic at32f403axG.cfg) report size 0 until probed - and a second bank is NOT covered by probing bank 0 (measured on AT32F403AVGT7 dual-bank).")]
+    [Description("List flash banks (driver, base, size), probing every bank first - FLASH_SIZE=0 cfgs and dual-bank quirks explained via help('flash_info'). Read-only; needs a backend (connect first).")]
     public static async Task<string> FlashInfo(CancellationToken ct = default)
     {
         var cfg = ConfigStore.Instance.Current;
@@ -70,18 +70,7 @@ public static class FlashTools
     }
 
     [McpServerTool(Name = "flash_write")]
-    [Description(
-        "Download an image to the target flash. " +
-        "The verdict comes from an independent read-back verify_image step: 'programmed + verified' (reset runs), " +
-        "'programmed but verify FAILED' / 'write failed' / 'verify INCONCLUSIVE' (the backend could not run its CRC algorithm - " +
-        "that says nothing about a mismatch; halt the target and retry verify_image). " +
-        "reset is skipped for every non-clean verdict. Error text from the program step is advisory only " +
-        "(some drivers emit spurious errors, e.g. PY32's fake AHB error); with verify=false it is also what gates the reset. " +
-        "While running, openocd's log lines are forwarded as MCP progress notifications when the caller requested a progress token. " +
-        "Large images or slow clocks can outlast the default 60s command timeout - raise command_timeout_seconds (ocd.json). " +
-        "Gated by read_only / allow_flash / flash_allowed_paths / flash_max_bytes - a BLOCKED answer means the settings forbid it (see show_config). " +
-        "Last line is the machine-readable verdict: OCDUP-RESULT: flash-write=<OK|VERIFY-FAILED|WRITE-FAILED|INCONCLUSIVE|UNVERIFIED>. " +
-        "Same orchestration outside MCP as 'ocdup burn <file>'.")]
+    [Description("Program an image; the verdict comes from an independent read-back verify, and reset runs only on a clean verdict. allow_flash + whitelists; last line 'OCDUP-RESULT: flash-write=<verdict>' - vocabulary via help('flash_write').")]
     public static async Task<string> FlashWrite(
         [Description("Path to the image to program (.elf/.hex/.bin; relative = ocd.json dir).")] string file,
         [Description("Load address for raw .bin (required there), hex like '0x08000000'; ignored for .elf/.hex.")] string? address = null,
@@ -294,15 +283,7 @@ public static class FlashTools
     }
 
     [McpServerTool(Name = "verify_image")]
-    [Description(
-        "Compare an image file against the target flash WITHOUT writing anything (backend command 'verify_image') - " +
-        "answers 'what firmware is actually on the board'. " +
-        "Read-only: no permission gate applies and no file is written on this PC. " +
-        "IMPORTANT: the backend's flash-verify algorithm needs a stably halted core. If the firmware is running, " +
-        "the answer can be 'VERIFY INCONCLUSIVE' (the CRC algorithm could not run) - that says NOTHING about whether " +
-        "the content matches; halt (allow_exec), verify again, then resume. " +
-        "Last line is the machine-readable verdict: OCDUP-RESULT: verify=<OK|FAILED|INCONCLUSIVE>. " +
-        "Also available outside MCP as 'ocdup verify <file>' (exit-code mapped).")]
+    [Description("Compare an image file against target flash WITHOUT writing. Read-only; a running target can give INCONCLUSIVE (halt + retry - not a mismatch); last line 'OCDUP-RESULT: verify=<verdict>'.")]
     public static async Task<string> VerifyImage(
         [Description("Path to the image to verify against target flash (.elf/.hex/.bin; relative = ocd.json dir).")] string file,
         [Description("Offset for raw .bin (required there), hex like '0x08000000'; ignored for .elf/.hex.")] string? address = null,
@@ -453,11 +434,7 @@ public static class FlashTools
     }
 
     [McpServerTool(Name = "flash_erase_sector")]
-    [Description(
-        "Erase flash sectors without writing anything. DESTRUCTIVE and OFF by default: gated by read_only and allow_flash_erase " +
-        "(default false - set \"allow_flash_erase\": true in the ocd.json permissions block). " +
-        "Parameters: bank (index from flash_info, default 0), first/last (inclusive sector numbers; last may be -1 meaning 'to the end of the bank'). " +
-        "While running, openocd's log lines are forwarded as MCP progress notifications (when the caller requested a progress token).")]
+    [Description("Erase flash sectors - DESTRUCTIVE and off by default (allow_flash_erase in ocd.json). bank/first/last (last=-1 = to bank end); progress notifications while running.")]
     public static async Task<string> FlashEraseSector(
         [Description("Flash bank index from flash_info (default 0).")] int bank = 0,
         [Description("First sector to erase (inclusive, default 0).")] int first = 0,

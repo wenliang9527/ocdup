@@ -41,13 +41,7 @@ public static class BpTools
     internal const int DefaultWatchpointLength = 4;
 
     [McpServerTool(Name = "add_breakpoint")]
-    [Description(
-        "Set a breakpoint at an address (backend command 'bp <address> <length> [hw]'). " +
-        "REAL-MACHINE BOUNDARY (atopenocd-py32, verified 2026-10-19): SOFTWARE breakpoints (flash region) need a HALTED target - " +
-        "with the firmware running the backend answers \"can't add breakpoint: target running\"; halt first (allow_exec), set, then resume. " +
-        "HARDWARE breakpoints (hw=true) can be set while the target runs. " +
-        "When the breakpoint hits, the core halts - read the scene with read_memory / read_variable, then resume. " +
-        "Gated by read_only and allow_exec (a breakpoint changes how the target executes, same as halt/resume).")]
+    [Description("Set a breakpoint at an address. allow_exec; software breakpoints need a halted target, hardware (hw=true) work while running - boundary details via help('add_breakpoint').")]
     public static async Task<string> AddBreakpoint(
         [Description("Breakpoint address, hex string like '0x08000100'.")] string address,
         [Description("Length in bytes (default 2, the ARM Thumb instruction width; always sent - some backends require it).")] int length = DefaultBreakpointLength,
@@ -70,9 +64,7 @@ public static class BpTools
     }
 
     [McpServerTool(Name = "remove_breakpoint")]
-    [Description(
-        "Remove a breakpoint by address (backend command 'rbp <addr>'), or ALL breakpoints when address is omitted ('rbp all'). " +
-        "Gated by read_only and allow_exec (same as add_breakpoint).")]
+    [Description("Remove a breakpoint by address, or ALL when the address is omitted. allow_exec.")]
     public static async Task<string> RemoveBreakpoint(
         [Description("Breakpoint address to remove, hex string. Omit to remove all ('rbp all').")] string? address = null,
         CancellationToken ct = default)
@@ -94,10 +86,7 @@ public static class BpTools
     }
 
     [McpServerTool(Name = "list_breakpoints")]
-    [Description(
-        "List the breakpoints the backend knows (backend command 'bp' with no arguments). Read-only: no permission gate. " +
-        "Call it after add_breakpoint to confirm what is armed, or to find the number a hit report refers to. " +
-        "Output form is backend-specific (atopenocd: 'Breakpoint(IVA): 0x08000400, 0x2, 0').")]
+    [Description("List the breakpoints the backend knows. Read-only.")]
     public static async Task<string> ListBreakpoints(CancellationToken ct = default)
     {
         var cfg = ConfigStore.Instance.Current;
@@ -105,12 +94,7 @@ public static class BpTools
     }
 
     [McpServerTool(Name = "add_watchpoint")]
-    [Description(
-        "Set a data watchpoint: halt when the target accesses a memory range (backend command 'wp <address> <length> <access> [value]'). " +
-        "REAL-MACHINE BOUNDARY (atopenocd-py32, verified 2026-10-19): watchpoints need a HALTED target " +
-        "(\"can't add write watchpoint ... target running\") - halt first (allow_exec), set, then resume. " +
-        "Hardware watchpoints are a scarce resource (typically 4-8 per Cortex-M) - the backend reports when they run out. " +
-        "Gated by read_only and allow_exec (a watchpoint changes how the target executes, same as halt/resume).")]
+    [Description("Set a data watchpoint (halt when the target accesses a range). allow_exec; needs a halted target; hardware watchpoints are scarce (typically 4-8 per Cortex-M).")]
     public static async Task<string> AddWatchpoint(
         [Description("Watched address, hex string like '0x20000000'.")] string address,
         [Description("Length in bytes (default 4; always sent - some backends require it).")] int length = DefaultWatchpointLength,
@@ -144,11 +128,7 @@ public static class BpTools
     }
 
     [McpServerTool(Name = "remove_watchpoint")]
-    [Description(
-        "Remove a watchpoint by address (backend command 'rwp <addr>'). Without an address, remove ALL watchpoints - " +
-        "the backend has no universal 'rwp all' form (atopenocd-py32 rejects it: 'Invalid command argument', verified 2026-10-19), " +
-        "so this lists the armed watchpoints first and removes them one by one. " +
-        "Gated by read_only and allow_exec (same as add_watchpoint).")]
+    [Description("Remove a watchpoint by address, or ALL (removed one by one - atopenocd has no 'rwp all'). allow_exec.")]
     public static async Task<string> RemoveWatchpoint(
         [Description("Watchpoint address to remove, hex string. Omit to remove all (list-then-remove).")] string? address = null,
         CancellationToken ct = default)

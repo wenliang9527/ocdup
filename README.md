@@ -49,12 +49,13 @@
 | 「擦掉 0x080C0000 那个扇区」 | `flash_erase_sector` | 破坏性操作，默认关闭，显式开启才可用 |
 | 「跑这条 TCL：`targets`」 | `run_command` | 原始命令逃生舱，兜底专用工具没覆盖的操作 |
 
-## 🧰 工具一览（30 个）
+## 🧰 工具一览（31 个）
 
 ### 会话与诊断
 
 | 工具 | 作用 | 权限 |
 |---|---|---|
+| `help` | **两段式描述的取用端**（v0.4.50）：无参 = 全部工具一行式目录；带工具名 = 该工具完整契约（判定词表/闸门条件/真机边界/参数说明）。tools/list 里的描述刻意只有一句——LLM 每会话固定 token 税从 25,423 B 降到 **15,799 B**（-38%），细节按需取 | — |
 | `connect` | 连接控制通道；无监听时按 ocd.json 自动拉起 OpenOCD（`interface_cfg: "auto"` 时先识别探针）；成功后 best-effort 自动识别芯片（CPUID + DEV_ID,3s 短超时，目标不应答不拖垮连接）+ flash 布局（`flash probe`+`flash banks`，target 失配时跳过）；identify 与 `target_presets` 不符时回报 `target mismatch` 行 | — |
 | `status` | 后端是否运行、版本、target 列表、通道状态（空闲时长 / 自动重连说明；只读，不启动任何东西） | — |
 | `show_config` | 有效设置与每项来源（`reload=true` 重读 ocd.json） | — |

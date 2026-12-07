@@ -16,11 +16,7 @@ public static class SymbolTools
     private const int MaxListLines = 200;
 
     [McpServerTool(Name = "list_variables")]
-    [Description(
-        "List object symbols (global/static variables) from an ELF image's .symtab: address, size, name, sorted by address. " +
-        "PC-side only - reads the .elf file, the backend is not involved. " +
-        "Pass file explicitly or set elf_path in ocd.json once. pattern is a case-insensitive substring filter on names. " +
-        "Pairs with read_variable / write_variable.")]
+    [Description("List global/static variables from an ELF .symtab (address, size, name) with a name-substring filter. PC-side only; pairs with read/write_variable.")]
     public static string ListVariables(
         [Description("Optional case-insensitive substring filter on variable names.")] string? pattern = null,
         [Description("Path to the .elf image (overrides elf_path; relative = ocd.json dir).")] string? file = null)
@@ -63,11 +59,7 @@ public static class SymbolTools
     }
 
     [McpServerTool(Name = "read_variable")]
-    [Description(
-        "Read a variable by NAME: resolves the address/size from the ELF .symtab, then reads its bytes from the target. " +
-        "Size is capped by memory_read_max_bytes (for big buffers use dump_memory with the address from list_variables). " +
-        "If the read fails while the target runs, halt first and resume afterwards (allow_exec). " +
-        "Pass file explicitly or set elf_path in ocd.json once.")]
+    [Description("Read a variable by NAME (address/size resolved from the ELF, bytes read from the target). Read-only; halt first if the CPU is running.")]
     public static async Task<string> ReadVariable(
         [Description("Variable name exactly as in the ELF (discover with list_variables).")] string name,
         [Description("Path to the .elf image (overrides elf_path; relative = ocd.json dir).")] string? file = null,
@@ -146,10 +138,7 @@ public static class SymbolTools
     }
 
     [McpServerTool(Name = "write_variable")]
-    [Description(
-        "Write a hex value to a variable by NAME (address/size resolved from the ELF .symtab). " +
-        "Only 1/2/4-byte variables - for bigger objects use write_memory with the address from list_variables. " +
-        "Destructive: gated by read_only / allow_memory_write - a BLOCKED answer means the settings forbid it (see show_config).")]
+    [Description("Write a hex value to a variable by NAME (1/2/4-byte variables only). allow_memory_write.")]
     public static async Task<string> WriteVariable(
         [Description("Variable name exactly as in the ELF (discover with list_variables).")] string name,
         [Description("Value to write, hex like '0x42' (masked to the variable's width).")] string value,

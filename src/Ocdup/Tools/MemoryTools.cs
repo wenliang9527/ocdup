@@ -14,14 +14,7 @@ namespace Ocdup.Tools;
 public static class MemoryTools
 {
     [McpServerTool(Name = "read_memory")]
-    [Description(
-        "Read target memory at an address. Parameters: address (hex string like '0x20000000'), count (units to read, default 16), " +
-        "width (8, 16 or 32 bits, default 32), format ('text' = the backend's '<addr>: <values>' lines, default; " +
-        "'json' = structured {address,width,count,bytes,values:[hex strings]} parsed from the same text - an unparseable output " +
-        "returns an ERROR with the raw text). " +
-        "If a 16/32-bit read fails, it retries once as byte reads and labels the fallback (no extra FIFO side effects). " +
-        "Read-only. If the read fails while the CPU is running, halt first and resume afterwards (both gated by allow_exec). " +
-        "Large ranges (whole flash bank, big RAM snapshot) belong to dump_memory - this tool is capped by memory_read_max_bytes.")]
+    [Description("Read target memory: address (hex), count, width (8/16/32), format text|json; wide-read failure auto-retries per byte. Read-only; halt first if the CPU is running; big ranges belong to dump_memory.")]
     public static async Task<string> ReadMemory(
         [Description("Start address, hex string like '0x20000000'.")] string address,
         [Description("Units to read (default 16); total capped by memory_read_max_bytes.")] int count = 16,
@@ -100,13 +93,7 @@ public static class MemoryTools
     }
 
     [McpServerTool(Name = "write_memory")]
-    [Description(
-        "Write values to target memory or memory-mapped registers in ONE backend command. Parameters: address (hex string like '0x40010800'), " +
-        "values (one or more hex values, e.g. [\"0x11111111\"] or [\"0x01\",\"0x02\"]), width (8/16/32 bits, default 32), " +
-        "verify (default false): read the values back and compare - catches a write that did not stick " +
-        "(running firmware overwrote it, write-once register). " +
-        "Destructive: gated by read_only and allow_memory_write - a BLOCKED answer means the settings forbid it (see show_config). " +
-        "Max 256 values per call; for firmware images use flash_write instead.")]
+    [Description("Write values to memory / memory-mapped registers in one backend command; optional verify read-back. allow_memory_write; max 256 values - firmware images go to flash_write.")]
     public static async Task<string> WriteMemory(
         [Description("Start address, hex string like '0x40010800'.")] string address,
         [Description("Hex values to write, in order.")] string[] values,
@@ -224,14 +211,7 @@ public static class MemoryTools
     }
 
     [McpServerTool(Name = "dump_memory")]
-    [Description(
-        "Dump a block of target memory/flash into a file on this PC (backend command 'dump_image') - the large-range alternative " +
-        "to read_memory, which is capped by memory_read_max_bytes and floods the conversation with text. " +
-        "Read-only on the target, but it writes one file on this PC: gated by dump_allowed_paths (default 'dumps/' next to ocd.json) " +
-        "and dump_max_bytes (default 64 MB, 0 = unlimited). " +
-        "While running, openocd's log lines are forwarded as MCP progress notifications (when the caller requested a progress token). " +
-        "Returns the output path, byte count, a sha256 prefix and the first 64 bytes as hex words. " +
-        "Last line is the machine-readable verdict: OCDUP-RESULT: dump=<OK|PARTIAL> (PARTIAL = the backend output contained errors).")]
+    [Description("Dump a target memory/flash block to a PC file (path, size, sha256 prefix, 64-byte preview). dump_allowed_paths + dump_max_bytes; last line 'OCDUP-RESULT: dump=<OK|PARTIAL>'.")]
     public static async Task<string> DumpMemory(
         [Description("Output file path (relative = ocd.json dir); parent dirs are created.")] string file,
         [Description("Start address, hex string like '0x08000000'.")] string address,

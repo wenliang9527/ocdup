@@ -23,11 +23,7 @@ public static class SvdTools
     private static SvdDevice? _latest;
 
     [McpServerTool(Name = "load_svd")]
-    [Description(
-        "Load a CMSIS-SVD file (XML) and list its peripherals - or one peripheral's registers when 'peripheral' is given. " +
-        "file is optional when \"svd_path\" is set in ocd.json (it serves as the default). " +
-        "The parsed device stays loaded for read_peripheral_register / write_peripheral_register (they need no file argument after this). " +
-        "PC-side file read only: no permission gate, the target is not touched.")]
+    [Description("Load a CMSIS-SVD file and list its peripherals (or one peripheral's registers); feeds read/write_peripheral_register. PC-side only, no target access.")]
     public static Task<string> LoadSvd(
         [Description("Path to the .svd file (relative = ocd.json dir). Omit when svd_path is set in ocd.json.")] string? file = null,
         [Description("Optional peripheral name: list only its registers (name, address, size, access).")] string? peripheral = null,
@@ -97,10 +93,7 @@ public static class SvdTools
     }
 
     [McpServerTool(Name = "read_peripheral_register")]
-    [Description(
-        "Read a peripheral register by SVD name and decode its bit fields, e.g. name=\"RCC.CR\" (cluster registers use their path, e.g. \"TIM1.PWM.CCR\"). " +
-        "Requires a loaded SVD (call load_svd first, or set \"svd_path\" in ocd.json). The register's absolute address comes from the SVD " +
-        "(peripheral baseAddress + offset); the read itself is the same mdb/mdh/mdw path as read_memory. Read-only.")]
+    [Description("Read a peripheral register by SVD name (e.g. 'RCC.CR') with bit fields decoded; address comes from the SVD. Read-only; needs load_svd or svd_path.")]
     public static async Task<string> ReadPeripheralRegister(
         [Description("Register name as PERIPH.REGISTER, e.g. \"RCC.CR\".")] string name,
         CancellationToken ct = default)
@@ -128,11 +121,7 @@ public static class SvdTools
     }
 
     [McpServerTool(Name = "write_peripheral_register")]
-    [Description(
-        "Write a peripheral register by SVD name, e.g. name=\"RCC.CR\", value=\"0x00000001\" (hex string). " +
-        "Gated by read_only / allow_memory_write (same switches as write_memory); registers whose SVD access is read-only are refused " +
-        "even when the permission settings would allow the write. The value is masked to the register's width. " +
-        "Read the register back afterwards to confirm - peripheral writes can have side effects the SVD cannot express.")]
+    [Description("Write a peripheral register by SVD name (hex value, masked to width). allow_memory_write; SVD read-only registers are refused; read back to confirm.")]
     public static async Task<string> WritePeripheralRegister(
         [Description("Register name as PERIPH.REGISTER, e.g. \"RCC.CR\".")] string name,
         [Description("Value to write, hex string like \"0x00000001\"; masked to the register's width.")] string value,

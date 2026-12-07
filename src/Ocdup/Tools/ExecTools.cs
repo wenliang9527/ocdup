@@ -14,10 +14,7 @@ namespace Ocdup.Tools;
 public static class ExecTools
 {
     [McpServerTool(Name = "halt")]
-    [Description(
-        "Halt the target CPU so memory/flash can be read or written reliably (reads on a running target often fail). " +
-        "timeoutMs = how long to wait for the core to actually halt (default 500). " +
-        "Gated by read_only and allow_exec. Remember to resume afterwards, or use reset mode='run' to restart firmware.")]
+    [Description("Halt the target CPU so memory/flash access is reliable; the report includes core registers (PC/LR/SP/xPSR) when available. allow_exec; resume afterwards.")]
     public static async Task<string> Halt(
         [Description("Wait for the halt, milliseconds (default 500).")] int timeoutMs = 500,
         CancellationToken ct = default)
@@ -89,9 +86,7 @@ public static class ExecTools
         parts.Count == 0 ? "" : "core registers: " + string.Join("  ", parts);
 
     [McpServerTool(Name = "resume")]
-    [Description(
-        "Resume the target CPU after a halt. Gated by read_only and allow_exec. " +
-        "address (optional): resume from a specific address instead of the current PC.")]
+    [Description("Resume the target after a halt (optional start address). allow_exec.")]
     public static async Task<string> Resume(
         [Description("Address to resume from, hex like '0x08000100'; omit = current PC.")] string? address = null,
         CancellationToken ct = default)
@@ -126,9 +121,7 @@ public static class ExecTools
     }
 
     [McpServerTool(Name = "reset")]
-    [Description(
-        "Reset the target. mode: 'run' (default - reset and let firmware start), 'halt' (reset and halt, ready for flash/debug), " +
-        "'init' (reset and run init scripts). Restarting firmware loses volatile state - gated by read_only and allow_exec.")]
+    [Description("Reset the target: mode 'run' (default) | 'halt' | 'init'. allow_exec; volatile state is lost.")]
     public static async Task<string> Reset(
         [Description("Reset mode: run | halt | init (default run).")] string mode = "run",
         CancellationToken ct = default)

@@ -11,7 +11,7 @@
 | 单测 | `dotnet test Ocdup.sln --no-build --nologo -v q` | 全绿（当前 497） |
 | e2e | `python tools/e2e_fake_backend.py` | 55 段 exit 0（假 TCL-RPC 后端 + 真 MCP stdio 会话） |
 | 面板 | `cd tools/dsh-ocdup-panel && node test.js` | 四套件 250 断言；ZCode 面板另跑 `npm run typecheck && npm test && npm run build && git diff --exit-code -- dist/`（dist 入库，忘 rebuild = CI 红） |
-| 描述预算 | `python tools/measure_tools.py --budget 25500` | ≤ 25,500 B（当前 25,423，余 77 B——再加工具描述先做「两段式描述」方案，见 docs/audit-2026-12-07.md P2-15） |
+| 描述预算 | `python tools/measure_tools.py --budget 25500` | ≤ 25,500 B（当前 **15,799**，余 9,701 B——v0.4.50 两段式后宽松；细节写 `HelpCatalog`，attributes 只留一句能力，别往回塞） |
 
 CI（`.github/workflows/ci.yml`）跑同一套：build-test / panel-tests / zcode-panel 三个 job。
 

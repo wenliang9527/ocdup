@@ -9,10 +9,11 @@ Ocdup 是 PC 侧的 OpenOCD 门面（MCP 服务器，stdio），把「连接探�
 按地址读回数据」封装成 MCP 工具。本技能只管**流程与纪律**；参数细节以工具
 docstring 与 `show_config` 输出为准，不要凭记忆猜。
 
-## 工具总览（ZCode 内以 `mcp__ocdup__*` 形式提供；DSH 内为 `mcp__ocdup__<tool>`；共 30 个——含 v0.4.6 的 disconnect（探针让渡）、v0.4.21 的 SVD 三件（load_svd / read_peripheral_register / write_peripheral_register）与 v0.4.30 的断点/观察点五件（add/remove/list_breakpoint + add/remove_watchpoint），随版本演进以实际列表为准）
+## 工具总览（ZCode 内以 `mcp__ocdup__*` 形式提供；DSH 内为 `mcp__ocdup__<tool>`；共 31 个（v0.4.50 起含 help——两段式描述取用端：无参=一行式目录、带名=完整契约；MCP 工具描述已瘦身，细节问 help）——含 v0.4.6 的 disconnect（探针让渡）、v0.4.21 的 SVD 三件（load_svd / read_peripheral_register / write_peripheral_register）与 v0.4.30 的断点/观察点五件（add/remove/list_breakpoint + add/remove_watchpoint），随版本演进以实际列表为准）
 
 | 工具 | 作用 | 变更目标？ |
 |---|---|---|
+| `help` | 两段式描述取用端（v0.4.50）：无参=全部工具一行式目录；带工具名=完整契约（判定词表/闸门/真机边界）。工具描述只有一句是刻意的（每会话 token 预算），细节问它 | 否 |
 | `connect` | 连接控制通道；无监听时按 ocd.json 自动拉起 OpenOCD（探针 auto 识别）；成功后 best-effort 自动识芯 + flash 布局 | 拉起后端 |
 | `status` | 后端是否在跑、版本、target 一行式摘要（只读探测，**不启动**任何东西） | 否 |
 | `show_config` | 有效设置与每项来源；`reload=true` 重读 ocd.json | 否 |

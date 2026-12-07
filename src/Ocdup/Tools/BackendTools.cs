@@ -12,7 +12,7 @@ namespace Ocdup.Tools;
 public static class BackendTools
 {
     [McpServerTool(Name = "status")]
-    [Description("Report whether an OpenOCD backend is listening on the configured command port (default 127.0.0.1:6666) and, when it is, its version, target list and the state of the reused control channel (connected / idle seconds). Read-only: starts nothing and does not disturb the target.")]
+    [Description("Is an OpenOCD backend listening on the configured command port, and its version / targets / control-channel state. Read-only: starts nothing, does not disturb the target.")]
     public static async Task<string> Status(CancellationToken ct = default)
     {
         var cfg = ConfigStore.Instance.Current;
@@ -58,14 +58,7 @@ public static class BackendTools
     /// 面板的「断开」按钮走的是同一条通道（Host 侧 ctx.tools.execute）。
     /// </summary>
     [McpServerTool(Name = "disconnect")]
-    [Description(
-        "Stop the OpenOCD backend that ocdup itself started and release the probe, without dropping the MCP connection " +
-        "(this facade stays alive; every hardware tool fails until connect). Use it when another agent program needs the " +
-        "probe - the command port is a shared exclusive resource. Idempotent: disconnecting an already-stopped backend is " +
-        "a no-op with an explanation. A listener started outside ocdup is reported, not stopped. Read-only sessions are blocked. " +
-        "Boundary: disconnect is backend lifecycle - it sends no execution-control command to the target, so unlike " +
-        "halt/resume/reset it does not need allow_exec. If the target is halted, the report says so: a halted core stays " +
-        "halted after the backend stops, so resume or reset run first if the board must keep running.")]
+    [Description("Stop the backend ocdup itself started and release the probe; the MCP connection stays up (hardware tools fail until connect). Blocked by read_only; halted-target caveat via help('disconnect').")]
     public static async Task<string> Disconnect(CancellationToken ct = default)
     {
         var cfg = ConfigStore.Instance.Current;
@@ -90,7 +83,7 @@ public static class BackendTools
             : Parsing.TrySummarizeTargets(rawTargets) ?? rawTargets;
 
     [McpServerTool(Name = "connect")]
-    [Description("Connect to the OpenOCD backend on the configured command port, starting openocd from ocd.json (interface_cfg/target_cfg) when nothing is listening yet. Returns the OpenOCD version, the target state, a best-effort chip identity (CPUID + DEV_ID reads with a short timeout, so a silent target never blocks connecting), the flash layout (best-effort, skipped when the identify reports a target mismatch), and a 'target mismatch' hint when the identified chip family is in \"target_presets\" but the running target_cfg is a different chip (fix it with set_target). Call this before flash_write/read_memory in a fresh session.")]
+    [Description("Connect to the backend, auto-starting openocd from ocd.json when nothing is listening; returns version, targets, best-effort chip identity and flash layout. Call this first in a fresh session; details via help('connect').")]
     public static async Task<string> Connect(CancellationToken ct = default)
     {
         var cfg = ConfigStore.Instance.Current;
@@ -203,10 +196,7 @@ public static class BackendTools
     }
 
     [McpServerTool(Name = "backend_log")]
-    [Description(
-        "Return recent stdout/stderr lines (Info:/Error: logs) of the OpenOCD process that ocdup itself started - a rolling 200-line buffer. " +
-        "Use it to diagnose flash/read failures and target events that never reach the TCL-RPC response text. Read-only. " +
-        "Returns an explanation instead of log lines when the listener on the command port was started outside ocdup (its output is not captured).")]
+    [Description("Recent stdout/stderr lines of the ocdup-started openocd (rolling 200-line buffer) - diagnose failures the TCL-RPC text never shows. Read-only.")]
     public static Task<string> BackendLog(int lines = 40, CancellationToken ct = default)
     {
         var capped = Math.Clamp(lines, 1, OpenOcdLauncher.MaxBufferLines);
@@ -219,17 +209,7 @@ public static class BackendTools
     }
 
     [McpServerTool(Name = "run_command")]
-    [Description(
-        "Raw TCL escape hatch: run an OpenOCD/TCL command through the control channel and return its captured output. " +
-        "For anything the dedicated tools don't cover (odd adapter commands, one-off introspection). " +
-        "Write-class commands are classified per ';'-separated segment, with the same switches their dedicated tools use: " +
-        "'program'/'flash write_image'/'load_image', 'dump_image' and 'shutdown'/'exit' are BLOCKED with a redirect to " +
-        "flash_write / dump_memory / disconnect; 'flash erase_sector'/'erase_address' -> allow_flash_erase, " +
-        "'flash fill*'/protect -> allow_flash, 'mww/mwh/mwb' -> allow_memory_write, " +
-        "'reset'/'halt'/'resume'/'step' plus breakpoint/watchpoint commands ('bp'/'rbp'/'wp'/'rwp') -> allow_exec. " +
-        "Single-line command only. Segments containing '[' command substitution are BLOCKED (TCL evaluates it before " +
-        "the head command, so classification could be bypassed). Gated by read_only and allow_raw_command (default false) " +
-        "- a BLOCKED answer means the settings forbid it (see show_config).")]
+    [Description("Raw TCL escape hatch, opt-in via allow_raw_command (default false). Write-class segments are classified like the dedicated tools; '[' command substitution is always BLOCKED - full rules via help('run_command').")]
     public static async Task<string> RunCommand(
         [Description("The OpenOCD/TCL command to run, e.g. 'mdb 0x40010800 4' or 'ap0 32 0x00000000'.")] string command,
         CancellationToken ct = default)
