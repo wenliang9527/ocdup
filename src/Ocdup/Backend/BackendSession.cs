@@ -66,6 +66,18 @@ public sealed class BackendSession
         _heartbeat = new Timer(_ => _ = ProbeIdleAsync(), null, HeartbeatTick, HeartbeatTick);
     }
 
+    // ── 测试接缝（internal，经 InternalsVisibleTo）：闸纪律/心跳回归测试用，生产路径不碰 ──
+
+    /// <summary>独立实例（绕开 private ctor；心跳 Timer 照常起，但 _client 恒 null 时它是惰性的）。</summary>
+    internal static BackendSession CreateForTests() => new();
+
+    /// <summary>通道闸剩余许可（健康值恒 1；回归断言「拿到闸的路径必经 finally 归还」）。</summary>
+    internal int ChannelGateCountForTests => _channelGate.CurrentCount;
+
+    /// <summary>把「最近通道活动」回拨，让空闲时长越过心跳阈值，单测可直接触发探测。</summary>
+    internal void RewindChannelActivityForTests(TimeSpan idle) =>
+        Volatile.Write(ref _lastChannelActivityTicks, Environment.TickCount64 - (long)idle.TotalMilliseconds);
+
     /// <summary>当前是否有后端监听（不启动任何东西）。</summary>
     public static Task<bool> IsBackendUpAsync(OcdConfig cfg, CancellationToken ct = default) =>
         OpenOcdLauncher.ProbePortAsync(cfg.Host, cfg.Port, 300, ct);
@@ -191,62 +203,74 @@ public sealed class BackendSession
         await _connectGate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            var existing = Volatile.Read(ref _client);
-            if (existing is not null) return existing;
-
-            if (!await OpenOcdLauncher.ProbePortAsync(cfg.Host, cfg.Port, 300, ct).ConfigureAwait(false))
-            {
-                if (!startIfNeeded)
-                {
-                    var nothing = $"ERROR: nothing is listening on {cfg.Host}:{cfg.Port}. Call connect to start the backend, or fix the port in ocd.json. See show_config.";
-                    _traffic.Record("backend", "SYS", nothing, $"{cfg.Host}:{cfg.Port}");
-                    throw new BackendException(nothing);
-                }
-
-                var outcome = await _launcher.EnsureStartedAsync(cfg, ct).ConfigureAwait(false);
-                _traffic.Record("backend", "SYS", outcome.Message, $"{cfg.Host}:{cfg.Port}");
-                if (!outcome.Ok)
-                    throw new BackendException(outcome.Message);
-                LastBackendNote = outcome.Message;
-            }
-            else
-            {
-                LastBackendNote = $"using the OpenOCD listener already present on {cfg.Host}:{cfg.Port}";
-                _traffic.Record("backend", "SYS", LastBackendNote, $"{cfg.Host}:{cfg.Port}");
-            }
-
-            TclRpcClient connected;
-            try
-            {
-                connected = await TclRpcClient
-                    .ConnectAsync(
-                        cfg.Host, cfg.Port,
-                        connectTimeout: TimeSpan.FromSeconds(5),
-                        commandTimeout: TimeSpan.FromSeconds(cfg.CommandTimeoutSeconds),
-                        ct)
-                    .ConfigureAwait(false);
-            }
-            catch (Exception ex)
-            {
-                var message =
-                    $"ERROR: cannot open the OpenOCD TCL-RPC channel on {cfg.Host}:{cfg.Port}: {ex.Message}. " +
-                    "Check the probe wiring and interface_cfg/target_cfg in ocd.json, then retry or call connect.";
-                // 端口曾被探测到、随即又拒绝连接 → openocd 大概率起来后死了（探针/DP 初始化失败）。
-                // 把自拉后端的近期输出带出来，别让模型只看到一句 refused 无从下手。
-                var recent = _launcher.RecentOutput(OpenOcdLauncher.MaxBufferLines);
-                if (recent.Length > 0)
-                    message += "\n--- recent openocd output ---\n" + recent;
-                _traffic.Record("backend", "SYS", message, $"{cfg.Host}:{cfg.Port}");
-                throw new BackendException(message, ex);
-            }
-
-            Volatile.Write(ref _client, connected);
-            return connected;
+            return await AcquireCoreAsync(cfg, startIfNeeded, ct).ConfigureAwait(false);
         }
         finally
         {
             _connectGate.Release();
         }
+    }
+
+    /// <summary>
+    /// Acquire 的无闸内核：仅供已持 <see cref="_connectGate"/> 的调用方使用（AcquireAsync
+    /// 闸壳 / RestartAsync）——v0.4.42 起 RestartAsync 全程持闸，stop→linger→start 原子完成，
+    /// set_target 与任意硬件工具并发时不会杀掉别处刚拉起的进程、也不会让并发工具用旧 cfg
+    /// 把后端拉起来。闸不可重入：持闸路径走 <see cref="AcquireAsync"/> 会自死锁。
+    /// internal 供单测：经假 TCL-RPC 服务端给测试实例附上真实连接（ChannelGateDisciplineTests）。
+    /// </summary>
+    internal async Task<TclRpcClient> AcquireCoreAsync(OcdConfig cfg, bool startIfNeeded, CancellationToken ct)
+    {
+        var existing = Volatile.Read(ref _client);
+        if (existing is not null) return existing;
+
+        if (!await OpenOcdLauncher.ProbePortAsync(cfg.Host, cfg.Port, 300, ct).ConfigureAwait(false))
+        {
+            if (!startIfNeeded)
+            {
+                var nothing = $"ERROR: nothing is listening on {cfg.Host}:{cfg.Port}. Call connect to start the backend, or fix the port in ocd.json. See show_config.";
+                _traffic.Record("backend", "SYS", nothing, $"{cfg.Host}:{cfg.Port}");
+                throw new BackendException(nothing);
+            }
+
+            var outcome = await _launcher.EnsureStartedAsync(cfg, ct).ConfigureAwait(false);
+            _traffic.Record("backend", "SYS", outcome.Message, $"{cfg.Host}:{cfg.Port}");
+            if (!outcome.Ok)
+                throw new BackendException(outcome.Message);
+            LastBackendNote = outcome.Message;
+        }
+        else
+        {
+            LastBackendNote = $"using the OpenOCD listener already present on {cfg.Host}:{cfg.Port}";
+            _traffic.Record("backend", "SYS", LastBackendNote, $"{cfg.Host}:{cfg.Port}");
+        }
+
+        TclRpcClient connected;
+        try
+        {
+            connected = await TclRpcClient
+                .ConnectAsync(
+                    cfg.Host, cfg.Port,
+                    connectTimeout: TimeSpan.FromSeconds(5),
+                    commandTimeout: TimeSpan.FromSeconds(cfg.CommandTimeoutSeconds),
+                    ct)
+                .ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            var message =
+                $"ERROR: cannot open the OpenOCD TCL-RPC channel on {cfg.Host}:{cfg.Port}: {ex.Message}. " +
+                "Check the probe wiring and interface_cfg/target_cfg in ocd.json, then retry or call connect.";
+            // 端口曾被探测到、随即又拒绝连接 → openocd 大概率起来后死了（探针/DP 初始化失败）。
+            // 把自拉后端的近期输出带出来，别让模型只看到一句 refused 无从下手。
+            var recent = _launcher.RecentOutput(OpenOcdLauncher.MaxBufferLines);
+            if (recent.Length > 0)
+                message += "\n--- recent openocd output ---\n" + recent;
+            _traffic.Record("backend", "SYS", message, $"{cfg.Host}:{cfg.Port}");
+            throw new BackendException(message, ex);
+        }
+
+        Volatile.Write(ref _client, connected);
+        return connected;
     }
 
     /// <summary>丢弃当前连接（后端可能已被外部重启或半死）。</summary>
@@ -271,20 +295,33 @@ public sealed class BackendSession
     /// 重启后端（set_target 的切换通道）：丢连接 → 杀 ocdup 自己拉起的 openocd（外部
     /// 实例杀不动，stop 是 no-op）→ 等端口释放 → 用当前配置重新拉起并就绪。
     /// 返回启动说明；启动失败抛 BackendException（文案由启动路径给全）。
+    /// v0.4.42：全程持 _connectGate，对齐 StopAsync 的不变量「断开不能和一次正在进行的
+    /// Acquire 交叉」——此前不持闸，set_target 与任意硬件工具并发时可杀掉别处刚拉起的
+    /// 进程，或让并发工具在 stop 与 start 之间用旧 cfg 把后端拉起来。排队等待受调用方
+    /// ct 控制，取消即让位，不引入新的永久等待。
     /// </summary>
     public async Task<string> RestartAsync(CancellationToken ct = default)
     {
-        var cfg = ConfigStore.Instance.Current;
-        Invalidate();
-        _launcher.Stop();
+        await _connectGate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            var cfg = ConfigStore.Instance.Current;
+            Invalidate();
+            _launcher.Stop();
 
-        // 端口linger：Kill+WaitForExit 后通常已释放，最多再等 2s（外部实例占着则等满也没用，
-        // 让 Acquire 走「复用已有监听」的分支，语义正确但不换 target —— set_target 会自己解释）。
-        for (var i = 0; i < 20 && await OpenOcdLauncher.ProbePortAsync(cfg.Host, cfg.Port, 100, ct).ConfigureAwait(false); i++)
-            await Task.Delay(100, ct).ConfigureAwait(false);
+            // 端口linger：Kill+WaitForExit 后通常已释放，最多再等 2s（外部实例占着则等满也没用，
+            // 让 Acquire 走「复用已有监听」的分支，语义正确但不换 target —— set_target 会自己解释）。
+            for (var i = 0; i < 20 && await OpenOcdLauncher.ProbePortAsync(cfg.Host, cfg.Port, 100, ct).ConfigureAwait(false); i++)
+                await Task.Delay(100, ct).ConfigureAwait(false);
 
-        await AcquireAsync(cfg, startIfNeeded: true, ct).ConfigureAwait(false);
-        return LastBackendNote ?? "backend restarted";
+            // 闸不可重入：持闸路径必须走无闸内核 AcquireCoreAsync，走 AcquireAsync 会自死锁。
+            await AcquireCoreAsync(cfg, startIfNeeded: true, ct).ConfigureAwait(false);
+            return LastBackendNote ?? "backend restarted";
+        }
+        finally
+        {
+            _connectGate.Release();
+        }
     }
 
     /// <summary>自己拉起的 openocd 的近期输出（backend_log 工具的数据源）。</summary>
@@ -422,36 +459,58 @@ public sealed class BackendSession
     {
         try
         {
-            var (connected, idle) = ChannelState;
-            if (!ShouldProbe(connected, idle)) return;
-
-            if (!await _channelGate.WaitAsync(0).ConfigureAwait(false)) return; // 业务命令在跑：让路
-            TclRpcClient? client = null;
-            try
-            {
-                client = Volatile.Read(ref _client);
-                if (client is null) return; // 拿闸后连接才被并发作废：这里 return 必须经 finally 归还许可，否则闸泄漏、全后端挂死
-                var (stillConnected, stillIdle) = ChannelState;
-                if (!ShouldProbe(stillConnected, stillIdle)) return;
-
-                await client.CommandAsync("version", CancellationToken.None).ConfigureAwait(false);
-                Volatile.Write(ref _lastChannelActivityTicks, Environment.TickCount64);
-            }
-            catch (Exception ex) when (ex is IOException or SocketException or ObjectDisposedException or TimeoutException)
-            {
-                InvalidateClient(client!); // 定向失效：只丢探测失败的那条，不碰别的调用新建的连接（异常只能出自 CommandAsync，client 必已赋值）
-                _traffic.Record("backend", "SYS",
-                    $"heartbeat lost ({ex.Message}) - the backend appears gone; the next call will reconnect automatically.",
-                    Endpoint(ConfigStore.Instance.Current));
-            }
-            finally
-            {
-                _channelGate.Release();
-            }
+            await ProbeIdleOnceAsync().ConfigureAwait(false);
         }
         catch
         {
             // 心跳是尽力而为的探针：任何意外都不允许外泄（Timer 回调线程）。
+        }
+    }
+
+    /// <summary>
+    /// 心跳单拍（internal 供单测）。闸纪律（v0.4.42 回归钉子）：拿到 <see cref="_channelGate"/>
+    /// 之后的每一条出口都必须经 finally 归还许可——修前「拿闸后的判空 return」落在 try 之外，
+    /// 拿闸与读 _client 之间被并发作废命中即泄漏许可，之后所有命令在 WaitAsync 上永久挂死，
+    /// 且被 Timer 外壳 catch 吞得无影无踪。此后全仓「拿闸即进 try」成为形状纪律。
+    /// </summary>
+    internal async Task ProbeIdleOnceAsync()
+    {
+        var (connected, idle) = ChannelState;
+        if (!ShouldProbe(connected, idle)) return;
+
+        if (!await _channelGate.WaitAsync(0).ConfigureAwait(false)) return; // 业务命令在跑：让路
+        try
+        {
+            // 拿闸后才读连接：读到 null = 拿闸与读之间被并发作废——从这里出去必经 finally 归还许可
+            await ProbeHeldGateAsync(Volatile.Read(ref _client)).ConfigureAwait(false);
+        }
+        finally
+        {
+            _channelGate.Release();
+        }
+    }
+
+    /// <summary>
+    /// 持闸探测体（internal 供单测：注入 client=null 复现「拿闸后被并发作废」的窗口）。
+    /// 失败定向失效只丢探测失败的那条，不碰别的调用新建的连接；异常只出自 CommandAsync。
+    /// </summary>
+    internal async Task ProbeHeldGateAsync(TclRpcClient? client)
+    {
+        if (client is null) return;
+        var (stillConnected, stillIdle) = ChannelState;
+        if (!ShouldProbe(stillConnected, stillIdle)) return;
+
+        try
+        {
+            await client.CommandAsync("version", CancellationToken.None).ConfigureAwait(false);
+            Volatile.Write(ref _lastChannelActivityTicks, Environment.TickCount64);
+        }
+        catch (Exception ex) when (ex is IOException or SocketException or ObjectDisposedException or TimeoutException)
+        {
+            InvalidateClient(client); // 定向失效：只丢探测失败的那条，不碰别的调用新建的连接
+            _traffic.Record("backend", "SYS",
+                $"heartbeat lost ({ex.Message}) - the backend appears gone; the next call will reconnect automatically.",
+                Endpoint(ConfigStore.Instance.Current));
         }
     }
 }

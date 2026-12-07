@@ -14,6 +14,13 @@ e2e 55 段、面板四套件 250、预算 25,307 ≤ 25,500。
 
 ## 批次 A:v0.4.42 —— 并发收口(serve 前置,直接执行)
 
+> **执行记录(2026-12-07)**:已全部落地并过五门禁(build 0 警告 / `--version` 0.4.42 /
+> 单测 **473**(+4 ChannelGateDisciplineTests)/ e2e 55 段 exit 0 / 面板四套件 ALL PASS /
+> 预算 25,307 ≤ 25,500)。A1 按"陷阱"预案拆 `AcquireCoreAsync` 无闸内核(改 internal 供
+> 单测经假服务端附真实连接);A2 实际拆法比预案更进一步——探测体参数化为
+> `ProbeHeldGateAsync(TclRpcClient?)`,null 窗口可直接注入,无需竞态运气;测试接缝三件
+> (CreateForTests / ChannelGateCountForTests / RewindChannelActivityForTests)。
+
 ### A0 提交已修两处(2026-12-07 已改在工作区)
 
 | 项 | 内容 | 证据/位置 | 状态 |
