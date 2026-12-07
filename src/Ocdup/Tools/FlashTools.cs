@@ -78,6 +78,7 @@ public static class FlashTools
         "reset is skipped for every non-clean verdict. Error text from the program step is advisory only " +
         "(some drivers emit spurious errors, e.g. PY32's fake AHB error); with verify=false it is also what gates the reset. " +
         "While running, openocd's log lines are forwarded as MCP progress notifications when the caller requested a progress token. " +
+        "Large images or slow clocks can outlast the default 60s command timeout - raise command_timeout_seconds (ocd.json). " +
         "Gated by read_only / allow_flash / flash_allowed_paths / flash_max_bytes - a BLOCKED answer means the settings forbid it (see show_config). " +
         "Last line is the machine-readable verdict: OCDUP-RESULT: flash-write=<OK|VERIFY-FAILED|WRITE-FAILED|INCONCLUSIVE|UNVERIFIED>. " +
         "Same orchestration outside MCP as 'ocdup burn <file>'.")]

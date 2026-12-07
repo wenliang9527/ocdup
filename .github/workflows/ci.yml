@@ -58,3 +58,25 @@ jobs:
           node test.js window
           node test.js api
           node test.js client
+
+  zcode-panel:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      # v0.4.48: the ZCode panel (plugins/ocdup-zcode/panel) was outside CI entirely -
+      # silent regressions in parsers/proxy and a stale committed dist could ship
+      # unnoticed. dist/panel.html is committed, so "build must leave it unchanged"
+      # pins the rebuild-forgotten case.
+      - name: ZCode panel (typecheck + tests + dist freshness)
+        working-directory: plugins/ocdup-zcode/panel
+        run: |
+          npm ci
+          npm run typecheck
+          npm test
+          npm run build
+          git diff --exit-code -- dist/

@@ -20,6 +20,7 @@
     "STM32F103": "target/stm32f1x.cfg"
   },
   "permissions": {
+    "//whitelists": "flash_allowed_paths 默认缺省 = 不限（要收紧再显式列出，如 [\\\"build/\\\"]）；dump_allowed_paths 默认 dumps/。Keil 工程产物常在 Objects/ 或 Output/——别照抄 build/，会把第一次烧录拦成 BLOCKED。",
     "read_only": false,
     "allow_memory_write": true,
     "allow_flash": true,
@@ -27,7 +28,6 @@
     "allow_exec": true,
     "allow_raw_command": false,
     "allow_set_permissions": false,
-    "flash_allowed_paths": ["build/"],
     "flash_max_bytes": 0,
     "memory_read_max_bytes": 4096,
     "dump_allowed_paths": ["dumps/"],

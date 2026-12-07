@@ -2,8 +2,14 @@
 REM ============================================================
 REM  publish.cmd - one-shot release for Ocdup
 REM
-REM  Steps: clean-tree check -> unit tests (Release) -> dotnet publish
+REM  Steps: clean-tree check -> unit tests (Release) -> clean publish\ ->
+REM         dotnet publish (single file, framework-dependent win-x64)
 REM         -> smoke (ocdup.exe --version) -> publish\
+REM
+REM  v0.4.48: publish output is ONE file (ocdup.exe, bundled + compressed;
+REM  DebugType=embedded keeps traceback line numbers). The flags live HERE,
+REM  not in the csproj - a global RuntimeIdentifier would move Debug output
+REM  into net8.0\win-x64\ and break the e2e_fake_backend / measure_tools paths.
 REM
 REM  IMPORTANT ORDER (learned the hard way):
 REM  A running DeepSeek Harness hosts ocdup.exe and LOCKS
@@ -51,8 +57,11 @@ if errorlevel 1 (
   exit /b 1
 )
 
-echo [publish] dotnet publish -c Release -o publish...
-dotnet publish src\Ocdup\Ocdup.csproj -c Release -o publish --nologo -v q
+echo [publish] cleaning stale publish output (leftovers like .hotold-tmp-* die here)...
+rd /s /q publish 2>nul
+
+echo [publish] dotnet publish -c Release -r win-x64 (single file) -o publish...
+dotnet publish src\Ocdup\Ocdup.csproj -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -p:DebugType=embedded -p:EnableCompressionInSingleFile=true -o publish --nologo -v q
 if errorlevel 1 (
   echo [publish] publish FAILED.
   exit /b 1

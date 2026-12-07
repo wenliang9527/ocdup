@@ -7,7 +7,8 @@
 当前基线(v0.4.41 + 工作区两处已修待提交):build 0 警告、单测 469(+54 相关过滤绿)、
 e2e 55 段、面板四套件 250、预算 25,307 ≤ 25,500。
 
-关联:`docs/serve-mode-design.md`(v0.5.0 HTTP 常驻)的 D2 OpGate 设计依赖 BackendSession
+关联:`docs/serve-mode-design.md`(v0.5.0 HTTP 常驻;**本地 WIP 设计稿,尚未入库**——fresh clone
+无此文件属正常,是否收编由作者定)的 D2 OpGate 设计依赖 BackendSession
 层稳定——**批 A 是 serve 动工的前置**,P1 级闸泄漏在多会话 daemon 下等于全后端挂死。
 
 ---
