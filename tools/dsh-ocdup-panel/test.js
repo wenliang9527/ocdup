@@ -1160,8 +1160,16 @@ const ok = (cond, label, extra) => {
     ok(texts26.some((t) => t.indexOf('已轮转到 .1') >= 0), 'T26 空态提示 .1 的存在',
       texts26.filter((t) => t.indexOf('轮转') >= 0))
     ok(texts26.indexOf('加载 .1 尾部') >= 0, 'T26 「加载 .1 尾部」按钮在空态里')
-    ok(texts26.some((t) => t.indexOf('2.0 MB') >= 0 && t.indexOf('10/7') >= 0),
-      'T26 提示带 .1 体积与最后写入时间', texts26.filter((t) => t.indexOf('2.0 MB') >= 0))
+    // 时区无关断言（2026-12-07 CI 勘误）：fmtStamp 按本地时间渲染 M/D HH:mm,夹具是绝对
+    // 时刻(2026-10-07T07:22:32+08:00)——东八区机器渲染 10/7、UTC runner 渲染 10/6,
+    // 硬编码日期让 CI 的 panel-tests 自 v1.3.6 起恒红。改为按同一 Date 本地方法现算期望串。
+    const stamp26 = (() => {
+      const d = new Date(rotStats.rotMtimeMs)
+      const p = (n) => (n < 10 ? '0' + n : '' + n)
+      return (d.getMonth() + 1) + '/' + d.getDate() + ' ' + p(d.getHours()) + ':' + p(d.getMinutes())
+    })()
+    ok(texts26.some((t) => t.indexOf('2.0 MB') >= 0 && t.indexOf(stamp26) >= 0),
+      'T26 提示带 .1 体积与最后写入时间(时区无关)', texts26.filter((t) => t.indexOf('2.0 MB') >= 0))
     const btn26 = findBtn(nodes26, '加载 .1 尾部')
     ok(!!btn26, 'T26 加载按钮可被定位(带 onClick)')
     const fetchCalls = []
