@@ -1,7 +1,6 @@
 using System.Diagnostics;
 using System.IO;
 using System.Net.Sockets;
-using System.Runtime.InteropServices;
 using System.Text;
 using Ocdup.Config;
 
@@ -23,12 +22,11 @@ public sealed class OpenOcdLauncher : IDisposable
     private static readonly TimeSpan StartupTimeout = TimeSpan.FromSeconds(15);
 
     private readonly object _sync = new();
-    private readonly Queue<string> _output = new();
+    /// <summary>输出环形缓冲（批 D1 拆至 <see cref="OutputRingBuffer"/>；容量即 <see cref="MaxBufferLines"/>）。</summary>
+    private readonly OutputRingBuffer _output = new(MaxBufferLines);
     private Process? _process;
     private IntPtr _jobHandle;
     private bool _disposed;
-    /// <summary>累计抽干的行数（P1-4 进度泵的游标基准；单调递增，进程重启不归零）。</summary>
-    private long _totalLines;
 
     public OpenOcdLauncher()
     {
@@ -247,7 +245,7 @@ public sealed class OpenOcdLauncher : IDisposable
         // 不会留一个占着探针和 6666 端口的孤儿。失败降级为无作业（退回 ProcessExit 路径）。
         if (OperatingSystem.IsWindows())
         {
-            var job = Job.CreateAndAssign(process);
+            var job = Win32Job.CreateAndAssign(process);
             if (job != IntPtr.Zero)
                 lock (_sync) { _jobHandle = job; }
         }
@@ -322,7 +320,7 @@ public sealed class OpenOcdLauncher : IDisposable
         }
 
         // Job 句柄最后关：即便上面的 Kill 因任何原因没杀干净，KILL_ON_JOB_CLOSE 也会让内核收割整棵进程树。
-        Job.Close(job);
+        Win32Job.Close(job);
     }
 
     private async Task PumpAsync(StreamReader reader)
@@ -331,12 +329,7 @@ public sealed class OpenOcdLauncher : IDisposable
         {
             while (await reader.ReadLineAsync().ConfigureAwait(false) is { } line)
             {
-                lock (_sync)
-                {
-                    _output.Enqueue(line);
-                    while (_output.Count > MaxBufferLines) _output.Dequeue();
-                    _totalLines++;
-                }
+                _output.Append(line);
                 // 异步日志(Info:/Error:/target 事件)同步镜像进流量 JSONL:面板实时可见,
                 // TCL-RPC 响应里永远看不到这些行。Record 自身吞错,不影响抽干循环。
                 TrafficLog.Shared.Record("backend", "log", line);
@@ -348,26 +341,10 @@ public sealed class OpenOcdLauncher : IDisposable
         }
     }
 
-    /// <summary>
-    /// 取 lines 的最后 maxLines 行，"\n" 连接。纯函数，公开以便单测。
-    /// </summary>
-    public static string TailLines(IReadOnlyList<string> lines, int maxLines)
-    {
-        if (maxLines < 1) maxLines = 1;
-        var start = Math.Max(0, lines.Count - maxLines);
-        var sb = new StringBuilder();
-        for (var i = start; i < lines.Count; i++)
-        {
-            if (sb.Length > 0) sb.Append('\n');
-            sb.Append(lines[i]);
-        }
-        return sb.ToString();
-    }
-
-    // ── P1-4：进度泵的行源（差分读环形缓冲）──
+    // ── P1-4：进度泵的行源（批 D1 缓冲本体与切片/截尾纯函数拆至 OutputRingBuffer）──
 
     /// <summary>累计抽干的行数（P1-4：进度泵启动时取一次作游标基准）。</summary>
-    public long TotalLinesAppended { get { lock (_sync) { return _totalLines; } } }
+    public long TotalLinesAppended => _output.TotalLines;
 
     /// <summary>当前是否持有自拉 openocd 的输出捕获（P1-4：复用外部监听时缓冲是陈旧数据，进度泵不开）。</summary>
     public bool CapturesProcessOutput
@@ -375,45 +352,14 @@ public sealed class OpenOcdLauncher : IDisposable
         get { lock (_sync) { return _process is { HasExited: false }; } }
     }
 
-    /// <summary>
-    /// 取自 cursor（累计行数水位）以来的新行（P1-4 进度泵用）。环形缓冲只留最近 200 行：
-    /// 落后超过一圈时只回可见的尾部（更早的行已被丢弃），游标推进到当前总量。
-    /// </summary>
-    public IReadOnlyList<string> TakeNewLines(ref long cursor)
-    {
-        lock (_sync)
-        {
-            return SliceNewLines(_output.ToArray(), _totalLines, ref cursor);
-        }
-    }
-
-    /// <summary>
-    /// 差分切片（纯函数，可单测）：snapshot 是环形缓冲的可见窗口，totalLines 是累计行数，
-    /// cursor 是消费方已见水位。返回水位之后对应的可见尾部（落后超圈时就是整个窗口），并推进 cursor。
-    /// </summary>
-    public static IReadOnlyList<string> SliceNewLines(IReadOnlyList<string> snapshot, long totalLines, ref long cursor)
-    {
-        var take = (int)Math.Min(totalLines - cursor, snapshot.Count);
-        if (take <= 0) return Array.Empty<string>();
-        cursor = totalLines;
-        if (take == snapshot.Count) return snapshot;
-        var slice = new string[take];
-        for (var i = 0; i < take; i++) slice[i] = snapshot[snapshot.Count - take + i];
-        return slice;
-    }
+    /// <summary>取自 cursor（累计行数水位）以来的新行（P1-4 进度泵用）。</summary>
+    public IReadOnlyList<string> TakeNewLines(ref long cursor) => _output.TakeNewLines(ref cursor);
 
     /// <summary>
     /// 自己启动的 openocd 的近期输出（旧行先丢）。backend_log 工具与启动失败诊断共用。
     /// </summary>
-    public string RecentOutput(int maxLines = MaxBufferLines)
-    {
-        List<string> snapshot;
-        lock (_sync)
-        {
-            snapshot = _output.ToList();
-        }
-        return TailLines(snapshot, maxLines);
-    }
+    public string RecentOutput(int maxLines = MaxBufferLines) =>
+        OutputRingBuffer.TailLines(_output.Snapshot(), maxLines);
 
     private string BuildFailureMessage(string binary, string reason, string probeNote = "")
     {
@@ -455,94 +401,6 @@ public sealed class OpenOcdLauncher : IDisposable
     }
 
     private void OnProcessExit(object? sender, EventArgs e) => Stop();
-
-    /// <summary>
-    /// Windows Job Object 封装（仅 Windows 调用）：KILL_ON_JOB_CLOSE——
-    /// 句柄关闭（含创建它的 ocdup 进程消亡）时内核自动终止作业内全部进程。
-    /// </summary>
-    private static class Job
-    {
-        private const int JobObjectExtendedLimitInformationClass = 9;
-        private const uint LimitFlagsKillOnJobClose = 0x2000;
-
-        [StructLayout(LayoutKind.Sequential)]
-        private struct IO_COUNTERS
-        {
-            public ulong ReadOperationCount;
-            public ulong WriteOperationCount;
-            public ulong OtherOperationCount;
-            public ulong ReadTransferCount;
-            public ulong WriteTransferCount;
-            public ulong OtherTransferCount;
-        }
-
-        [StructLayout(LayoutKind.Sequential)]
-        private struct JOBOBJECT_BASIC_LIMIT_INFORMATION
-        {
-            public long PerProcessUserTimeLimit;
-            public long PerJobUserTimeLimit;
-            public uint LimitFlags;
-            public UIntPtr MinimumWorkingSetSize;
-            public UIntPtr MaximumWorkingSetSize;
-            public uint ActiveProcessLimit;
-            public UIntPtr Affinity;
-            public uint PriorityClass;
-            public uint SchedulingClass;
-        }
-
-        [StructLayout(LayoutKind.Sequential)]
-        private struct JOBOBJECT_EXTENDED_LIMIT_INFORMATION
-        {
-            public JOBOBJECT_BASIC_LIMIT_INFORMATION BasicLimitInformation;
-            public IO_COUNTERS IoInfo;
-            public UIntPtr ProcessMemoryLimit;
-            public UIntPtr JobMemoryLimit;
-            public UIntPtr PeakProcessMemoryUsed;
-            public UIntPtr PeakJobMemoryUsed;
-        }
-
-        [DllImport("kernel32.dll", SetLastError = true)]
-        private static extern IntPtr CreateJobObjectW(IntPtr lpJobAttributes, string? lpName);
-
-        [DllImport("kernel32.dll", SetLastError = true)]
-        private static extern bool SetInformationJobObject(
-            IntPtr hJob, int jobObjectInfoClass, ref JOBOBJECT_EXTENDED_LIMIT_INFORMATION lpJobObjectInfo, int cbJobObjectInfoLength);
-
-        [DllImport("kernel32.dll", SetLastError = true)]
-        private static extern bool AssignProcessToJobObject(IntPtr hJob, IntPtr hProcess);
-
-        [DllImport("kernel32.dll", SetLastError = true)]
-        private static extern bool CloseHandle(IntPtr hObject);
-
-        /// <summary>创建 kill-on-close 作业并把进程放进去；任何一步失败返回 IntPtr.Zero（主流程不受影响）。</summary>
-        internal static IntPtr CreateAndAssign(Process process)
-        {
-            var handle = IntPtr.Zero;
-            try
-            {
-                handle = CreateJobObjectW(IntPtr.Zero, null);
-                if (handle == IntPtr.Zero) return IntPtr.Zero;
-
-                var info = new JOBOBJECT_EXTENDED_LIMIT_INFORMATION();
-                info.BasicLimitInformation.LimitFlags = LimitFlagsKillOnJobClose;
-                if (!SetInformationJobObject(handle, JobObjectExtendedLimitInformationClass, ref info, Marshal.SizeOf<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>()))
-                    return IntPtr.Zero;
-                if (!AssignProcessToJobObject(handle, process.Handle))
-                    return IntPtr.Zero;
-                return handle;
-            }
-            catch
-            {
-                Close(handle);
-                return IntPtr.Zero;
-            }
-        }
-
-        internal static void Close(IntPtr handle)
-        {
-            if (handle != IntPtr.Zero) CloseHandle(handle);
-        }
-    }
 
     public void Dispose()
     {

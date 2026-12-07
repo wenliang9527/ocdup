@@ -112,6 +112,14 @@ e2e 55 段、面板四套件 250、预算 25,307 ≤ 25,500。
 
 ## 批次 D:结构性(可挂起,按需排期)
 
+> **执行记录(2026-12-07)**:D1/D2 已落地(v0.4.46),纯移动/常量收口零行为变更,五门禁全绿
+> (单测 479 / e2e 55 段 / 预算 25,307 不变)。D3 仍按需挂起。D1 实际拆法:Win32Job(interop
+> 整段)与 OutputRingBuffer(环形缓冲+差分切片/截尾纯函数)两个新文件,Launcher 保留
+> MaxBufferLines 公开常量(BackendTools/BackendSession 消费)与 CapturesProcessOutput(进程
+> 状态属生命周期,不属缓冲);TailLines/SliceNewLines 随缓冲迁走,测试引用同步更新 9 处。
+> D2 范围勘定:非权限类键(interface_cfg/host/port 等只在 OcdConfig 单文件出现)刻意不收编
+> ——单一文件内的字面量没有漂移面,收编反而增加间接层。
+
 - **D1 拆 OpenOcdLauncher.cs(547 行)**:`Win32Job`(456–538 interop 整段)+ `OutputRingBuffer`
   (360–409)独立文件,其余瘦身;纯移动零行为变更。
 - **D2 ConfigKeys 常量类**:权限键名 4 处裸字符串(RuntimePatchableKeys/TrackedKeys/

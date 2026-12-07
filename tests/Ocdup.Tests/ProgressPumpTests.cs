@@ -19,7 +19,7 @@ public sealed class ProgressPumpTests
     public void SliceNewLines_FreshBuffer_ReturnsAllAndAdvancesCursor()
     {
         long cursor = 0;
-        var slice = OpenOcdLauncher.SliceNewLines(new[] { "Info: a", "Info: b", "wrote 3 bytes" }, totalLines: 3, ref cursor);
+        var slice = OutputRingBuffer.SliceNewLines(new[] { "Info: a", "Info: b", "wrote 3 bytes" }, totalLines: 3, ref cursor);
 
         Assert.Equal(new[] { "Info: a", "Info: b", "wrote 3 bytes" }, slice);
         Assert.Equal(3, cursor);
@@ -29,7 +29,7 @@ public sealed class ProgressPumpTests
     public void SliceNewLines_IncrementalAppends_ReturnsOnlyTheTail()
     {
         long cursor = 3; // 泵已消费到第 3 行
-        var slice = OpenOcdLauncher.SliceNewLines(new[] { "l1", "l2", "l3", "l4", "l5" }, totalLines: 5, ref cursor);
+        var slice = OutputRingBuffer.SliceNewLines(new[] { "l1", "l2", "l3", "l4", "l5" }, totalLines: 5, ref cursor);
 
         Assert.Equal(new[] { "l4", "l5" }, slice);
         Assert.Equal(5, cursor);
@@ -41,7 +41,7 @@ public sealed class ProgressPumpTests
         // 泵落后超过一圈（新 210 行 > 缓冲 200 行）：旧行已被丢弃，可见窗口是 line51..line250。
         var snapshot = Enumerable.Range(51, 200).Select(i => $"line{i}").ToArray();
         long cursor = 40;
-        var slice = OpenOcdLauncher.SliceNewLines(snapshot, totalLines: 250, ref cursor);
+        var slice = OutputRingBuffer.SliceNewLines(snapshot, totalLines: 250, ref cursor);
 
         Assert.Equal(200, slice.Count);
         Assert.Equal("line51", slice[0]);
@@ -53,7 +53,7 @@ public sealed class ProgressPumpTests
     public void SliceNewLines_NoNewLines_ReturnsEmpty()
     {
         long cursor = 5;
-        var slice = OpenOcdLauncher.SliceNewLines(new[] { "l1", "l2", "l3", "l4", "l5" }, totalLines: 5, ref cursor);
+        var slice = OutputRingBuffer.SliceNewLines(new[] { "l1", "l2", "l3", "l4", "l5" }, totalLines: 5, ref cursor);
 
         Assert.Empty(slice);
         Assert.Equal(5, cursor);

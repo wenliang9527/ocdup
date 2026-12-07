@@ -94,7 +94,7 @@ public static class DoctorCli
             return new DoctorCheck("ocd.json", DoctorVerdict.Fail, "no config file found",
                 "run ocdup from the project dir that has an ocd.json, or point OCD_CONFIG at one (copy ocd.json.example)");
 
-        if (cfg.Sources.TryGetValue("ocd_json_error", out var error))
+        if (cfg.Sources.TryGetValue(ConfigKeys.SourceError, out var error))
             return new DoctorCheck("ocd.json", DoctorVerdict.Fail, $"{cfg.ConfigFilePath} parsed with errors: {error}",
                 "fix the JSON above; broken values silently fall back to defaults (show_config lists what took effect)");
 

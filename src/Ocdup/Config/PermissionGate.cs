@@ -21,7 +21,7 @@ public static class PermissionGate
     /// <summary>总闸：read_only 拦住所有会写目标的操作。</summary>
     public static string? CheckAnyWrite(OcdConfig cfg, string op) =>
         cfg.ReadOnly
-            ? Blocked(op, "read_only",
+            ? Blocked(op, ConfigKeys.ReadOnly,
                 "set \"read_only\": false in ocd.json (top level or inside the \"permissions\" block), or start ocdup with a different OCD_CONFIG")
             : null;
 
@@ -30,7 +30,7 @@ public static class PermissionGate
         CheckAnyWrite(cfg, op) ??
         (cfg.AllowMemoryWrite
             ? null
-            : Blocked(op, "allow_memory_write", "set \"allow_memory_write\": true in the ocd.json permissions block"));
+            : Blocked(op, ConfigKeys.AllowMemoryWrite, "set \"allow_memory_write\": true in the ocd.json permissions block"));
 
     /// <summary>烧录总闸（含路径白名单与大小上限）。</summary>
     public static string? CheckFlashWrite(OcdConfig cfg, string resolvedPath, long sizeBytes)
@@ -38,7 +38,7 @@ public static class PermissionGate
         if (CheckAnyWrite(cfg, "flash write") is { } readOnlyBlock) return readOnlyBlock;
 
         if (!cfg.AllowFlash)
-            return Blocked("flash write", "allow_flash", "set \"allow_flash\": true in the ocd.json permissions block");
+            return Blocked("flash write", ConfigKeys.AllowFlash, "set \"allow_flash\": true in the ocd.json permissions block");
 
         if (cfg.FlashMaxBytes > 0 && sizeBytes > cfg.FlashMaxBytes)
             return $"BLOCKED: the image is {sizeBytes} bytes, above the flash_max_bytes limit of {cfg.FlashMaxBytes}. " +
@@ -56,7 +56,7 @@ public static class PermissionGate
         CheckAnyWrite(cfg, "flash erase") ??
         (cfg.AllowFlashErase
             ? null
-            : Blocked("flash erase", "allow_flash_erase", "set \"allow_flash_erase\": true in the ocd.json permissions block"));
+            : Blocked("flash erase", ConfigKeys.AllowFlashErase, "set \"allow_flash_erase\": true in the ocd.json permissions block"));
 
     /// <summary>
     /// 无文件实参的 flash 写/保护类操作（flash fill* / flash protect，run_command 分类映射用）：
@@ -66,14 +66,14 @@ public static class PermissionGate
         CheckAnyWrite(cfg, op) ??
         (cfg.AllowFlash
             ? null
-            : Blocked(op, "allow_flash", "set \"allow_flash\": true in the ocd.json permissions block"));
+            : Blocked(op, ConfigKeys.AllowFlash, "set \"allow_flash\": true in the ocd.json permissions block"));
 
     /// <summary>原始命令逃生舱（工具层后续接入）。</summary>
     public static string? CheckRawCommand(OcdConfig cfg) =>
         CheckAnyWrite(cfg, "run_command") ??
         (cfg.AllowRawCommand
             ? null
-            : Blocked("run_command", "allow_raw_command", "set \"allow_raw_command\": true in the ocd.json permissions block"));
+            : Blocked("run_command", ConfigKeys.AllowRawCommand, "set \"allow_raw_command\": true in the ocd.json permissions block"));
 
     /// <summary>
     /// 执行控制（halt/resume/reset，M-exec）：不写内存，但改变目标执行状态——
@@ -83,7 +83,7 @@ public static class PermissionGate
         CheckAnyWrite(cfg, op) ??
         (cfg.AllowExec
             ? null
-            : Blocked(op, "allow_exec", "set \"allow_exec\": true in the ocd.json permissions block"));
+            : Blocked(op, ConfigKeys.AllowExec, "set \"allow_exec\": true in the ocd.json permissions block"));
 
     /// <summary>
     /// set_permissions 的闸（独立的 allow_set_permissions，默认 false）：放宽权限是人的决定，
@@ -93,7 +93,7 @@ public static class PermissionGate
     public static string? CheckSetPermissions(OcdConfig cfg) =>
         cfg.AllowSetPermissions
             ? null
-            : Blocked("set_permissions", "allow_set_permissions",
+            : Blocked("set_permissions", ConfigKeys.AllowSetPermissions,
                 "set \"allow_set_permissions\": true in the ocd.json permissions block " +
                 "(this authorizes the model to change permissions at runtime)");
 

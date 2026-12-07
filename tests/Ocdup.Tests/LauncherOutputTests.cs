@@ -10,15 +10,15 @@ public sealed class LauncherOutputTests
     {
         var lines = new[] { "Info : a", "Info : b", "Error : c", "Info : d" };
 
-        Assert.Equal("Info : d", OpenOcdLauncher.TailLines(lines, 1));
-        Assert.Equal("Error : c\nInfo : d", OpenOcdLauncher.TailLines(lines, 2));
-        Assert.Equal("Info : a\nInfo : b\nError : c\nInfo : d", OpenOcdLauncher.TailLines(lines, 10));
+        Assert.Equal("Info : d", OutputRingBuffer.TailLines(lines, 1));
+        Assert.Equal("Error : c\nInfo : d", OutputRingBuffer.TailLines(lines, 2));
+        Assert.Equal("Info : a\nInfo : b\nError : c\nInfo : d", OutputRingBuffer.TailLines(lines, 10));
     }
 
     [Fact]
     public void TailLines_HandlesEmptyAndDegenerateInputs()
     {
-        Assert.Equal("", OpenOcdLauncher.TailLines(Array.Empty<string>(), 5));
-        Assert.Equal("x", OpenOcdLauncher.TailLines(new[] { "x" }, 0)); // 非法上限钳到 1
+        Assert.Equal("", OutputRingBuffer.TailLines(Array.Empty<string>(), 5));
+        Assert.Equal("x", OutputRingBuffer.TailLines(new[] { "x" }, 0)); // 非法上限钳到 1
     }
 }

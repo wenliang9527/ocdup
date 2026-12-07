@@ -61,16 +61,16 @@ public static class ConfigTools
             pairs.Add($"\"{key}\": {n}");
         }
 
-        AddBool("read_only", readOnly);
-        AddBool("allow_memory_write", allowMemoryWrite);
-        AddBool("allow_flash", allowFlash);
-        AddBool("allow_flash_erase", allowFlashErase);
-        AddBool("allow_exec", allowExec);
-        AddBool("allow_raw_command", allowRawCommand);
-        AddBool("allow_set_permissions", allowSetPermissions);
-        AddLong("flash_max_bytes", flashMaxBytes);
-        AddLong("memory_read_max_bytes", memoryReadMaxBytes);
-        AddLong("dump_max_bytes", dumpMaxBytes);
+        AddBool(ConfigKeys.ReadOnly, readOnly);
+        AddBool(ConfigKeys.AllowMemoryWrite, allowMemoryWrite);
+        AddBool(ConfigKeys.AllowFlash, allowFlash);
+        AddBool(ConfigKeys.AllowFlashErase, allowFlashErase);
+        AddBool(ConfigKeys.AllowExec, allowExec);
+        AddBool(ConfigKeys.AllowRawCommand, allowRawCommand);
+        AddBool(ConfigKeys.AllowSetPermissions, allowSetPermissions);
+        AddLong(ConfigKeys.FlashMaxBytes, flashMaxBytes);
+        AddLong(ConfigKeys.MemoryReadMaxBytes, memoryReadMaxBytes);
+        AddLong(ConfigKeys.DumpMaxBytes, dumpMaxBytes);
 
         if (problems.Count > 0)
             return string.Join("\n", problems);

@@ -112,10 +112,10 @@ public sealed class OcdConfig
     private static readonly string[] TrackedKeys =
     {
         "interface_cfg", "target_cfg", "transport", "host", "port", "command_timeout_seconds", "elf_path", "svd_path",
-        "read_only", "allow_memory_write", "allow_flash", "allow_flash_erase", "allow_raw_command", "allow_exec",
-        "allow_set_permissions",
-        "flash_allowed_paths", "flash_max_bytes", "memory_read_max_bytes",
-        "dump_allowed_paths", "dump_max_bytes", "chip_id_map", "target_presets",
+        ConfigKeys.ReadOnly, ConfigKeys.AllowMemoryWrite, ConfigKeys.AllowFlash, ConfigKeys.AllowFlashErase,
+        ConfigKeys.AllowRawCommand, ConfigKeys.AllowExec, ConfigKeys.AllowSetPermissions,
+        "flash_allowed_paths", ConfigKeys.FlashMaxBytes, ConfigKeys.MemoryReadMaxBytes,
+        "dump_allowed_paths", ConfigKeys.DumpMaxBytes, "chip_id_map", "target_presets",
     };
 
     /// <summary>按分层顺序加载：OCD_CONFIG 指定的文件，否则 CWD 下的 ocd.json。</summary>
@@ -130,7 +130,7 @@ public sealed class OcdConfig
     public static OcdConfig LoadFrom(string path)
     {
         var cfg = new OcdConfig();
-        foreach (var key in TrackedKeys) cfg.Sources[key] = "(default)";
+        foreach (var key in TrackedKeys) cfg.Sources[key] = ConfigKeys.SourceDefault;
 
         string fullPath;
         try
@@ -195,7 +195,7 @@ public sealed class OcdConfig
             (envValue.Trim() == "1" || envValue.Trim().Equals("true", StringComparison.OrdinalIgnoreCase)))
         {
             cfg.ReadOnly = true;
-            cfg.Sources["read_only"] = "env OCD_READONLY";
+            cfg.Sources[ConfigKeys.ReadOnly] = ConfigKeys.SourceEnvReadonly;
         }
     }
 
@@ -205,9 +205,9 @@ public sealed class OcdConfig
     /// </summary>
     internal static readonly string[] RuntimePatchableKeys =
     {
-        "read_only", "allow_memory_write", "allow_flash", "allow_flash_erase",
-        "allow_exec", "allow_raw_command", "allow_set_permissions",
-        "flash_max_bytes", "memory_read_max_bytes", "dump_max_bytes",
+        ConfigKeys.ReadOnly, ConfigKeys.AllowMemoryWrite, ConfigKeys.AllowFlash, ConfigKeys.AllowFlashErase,
+        ConfigKeys.AllowExec, ConfigKeys.AllowRawCommand, ConfigKeys.AllowSetPermissions,
+        ConfigKeys.FlashMaxBytes, ConfigKeys.MemoryReadMaxBytes, ConfigKeys.DumpMaxBytes,
     };
 
     /// <summary>
@@ -236,7 +236,7 @@ public sealed class OcdConfig
                     $"'{prop.Name}' is not a runtime-patchable permission key; " +
                     "path whitelists and probe/target config only change via ocd.json");
         }
-        clone.ApplyFrom(doc.RootElement, "(runtime)");
+        clone.ApplyFrom(doc.RootElement, ConfigKeys.SourceRuntime);
         return clone;
     }
 
@@ -258,7 +258,7 @@ public sealed class OcdConfig
         clone.ChipIdMap = new Dictionary<string, string>(ChipIdMap);
         clone.TargetPresets = new Dictionary<string, string>(TargetPresets);
         clone.TargetCfg = targetCfg;
-        clone.Sources["target_cfg"] = "(runtime via set_target)";
+        clone.Sources["target_cfg"] = ConfigKeys.SourceRuntimeTarget;
         return clone;
     }
 
@@ -274,20 +274,20 @@ public sealed class OcdConfig
         TakeInt(obj, "port", source, v => Port = v, min: 1, max: 65535);
         TakeInt(obj, "command_timeout_seconds", source, v => CommandTimeoutSeconds = v, min: 1, max: 3600);
 
-        TakeBool(obj, "read_only", source, v => ReadOnly = v);
-        TakeBool(obj, "allow_memory_write", source, v => AllowMemoryWrite = v);
-        TakeBool(obj, "allow_flash", source, v => AllowFlash = v);
-        TakeBool(obj, "allow_flash_erase", source, v => AllowFlashErase = v);
-        TakeBool(obj, "allow_exec", source, v => AllowExec = v);
-        TakeBool(obj, "allow_raw_command", source, v => AllowRawCommand = v);
-        TakeBool(obj, "allow_set_permissions", source, v => AllowSetPermissions = v);
+        TakeBool(obj, ConfigKeys.ReadOnly, source, v => ReadOnly = v);
+        TakeBool(obj, ConfigKeys.AllowMemoryWrite, source, v => AllowMemoryWrite = v);
+        TakeBool(obj, ConfigKeys.AllowFlash, source, v => AllowFlash = v);
+        TakeBool(obj, ConfigKeys.AllowFlashErase, source, v => AllowFlashErase = v);
+        TakeBool(obj, ConfigKeys.AllowExec, source, v => AllowExec = v);
+        TakeBool(obj, ConfigKeys.AllowRawCommand, source, v => AllowRawCommand = v);
+        TakeBool(obj, ConfigKeys.AllowSetPermissions, source, v => AllowSetPermissions = v);
 
         TakeStringArray(obj, "flash_allowed_paths", source, v => FlashAllowedPaths = v);
-        TakeLong(obj, "flash_max_bytes", source, v => FlashMaxBytes = v, min: 0);
-        TakeLong(obj, "memory_read_max_bytes", source, v => MemoryReadMaxBytes = v, min: 0, max: int.MaxValue);
+        TakeLong(obj, ConfigKeys.FlashMaxBytes, source, v => FlashMaxBytes = v, min: 0);
+        TakeLong(obj, ConfigKeys.MemoryReadMaxBytes, source, v => MemoryReadMaxBytes = v, min: 0, max: int.MaxValue);
 
         TakeStringArray(obj, "dump_allowed_paths", source, v => DumpAllowedPaths = v);
-        TakeLong(obj, "dump_max_bytes", source, v => DumpMaxBytes = v, min: 0);
+        TakeLong(obj, ConfigKeys.DumpMaxBytes, source, v => DumpMaxBytes = v, min: 0);
 
         TakeStringDict(obj, "chip_id_map", source, v => ChipIdMap = v);
         TakeStringDict(obj, "target_presets", source, v => TargetPresets = v);
@@ -405,7 +405,7 @@ public sealed class OcdConfig
     private void NoteError(string message)
     {
         _errors.Add(message);
-        Sources["ocd_json_error"] = string.Join("; ", _errors);
+        Sources[ConfigKeys.SourceError] = string.Join("; ", _errors);
     }
 
     /// <summary>
@@ -453,7 +453,7 @@ public sealed class OcdConfig
             $"  target_presets        = {(TargetPresets.Count == 0 ? "(none - set_target has nothing to switch to)" : string.Join(", ", TargetPresets.Select(p => p.Key + " -> " + p.Value)))}   [src: {Src("target_presets")}]",
         };
 
-        if (Sources.TryGetValue("ocd_json_error", out var error))
+        if (Sources.TryGetValue(ConfigKeys.SourceError, out var error))
             lines.Add($"WARNING: ocd.json could not be fully applied ({error}); affected values fall back to defaults as shown above.");
 
         return string.Join("\n", lines);
