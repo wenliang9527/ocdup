@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Globalization;
 using System.IO;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -509,9 +510,9 @@ public static class FlashTools
 
     /// <summary>
     /// last=-1（到 bank 末尾）的扇区数来源（v0.4.35，audit F-2）：probe（幂等；未 probe 的补上，
-    /// 否则扇区表出不来）→ `flash info {bank}` 数扇区行。形态注记：`#N:` 编号行与 `flash banks`
-    /// 的 bank 编号同形（AT32 双 bank 实测先例见 BanksAfterProbeAsync）；atopenocd fork 的
-    /// flash info 扇区表归真机批 T 复核。失败返回 null → 调用方带指引报错。
+    /// 否则扇区表出不来）→ `flash info {bank}` 数扇区。批 T 真机定案（2026-12-07）：atopenocd
+    /// fork 不打逐扇区行，只有摘要行 sector num（见 <see cref="CountSectors"/> 形态②）。
+    /// 失败返回 null → 调用方带指引报错。
     /// </summary>
     private static async Task<int?> ResolveSectorCountAsync(OcdConfig cfg, int bank, CancellationToken ct)
     {
@@ -528,14 +529,30 @@ public static class FlashTools
         return CountSectors(info);
     }
 
-    /// <summary>纯函数：`flash info` 输出 → 扇区数（取 `#N:` 最大编号 + 1；一行都解析不出 → null）。
-    /// `#` 后的空白可选——banks 行实测是 `#0 :`，flash info 扇区行是 `#   0:`，一式两吃。</summary>
+    /// <summary>纯函数：`flash info` 输出 → 扇区数。两种形态：
+    /// ① 主线逐扇区/bank 行：取 `#N:` 最大编号 + 1（`#` 后的空白可选——banks 行实测是 `#0 :`，
+    /// flash info 扇区行是 `#   0:`，一式两吃）；
+    /// ② 批 T 真机定案（2026-12-07，atopenocd-py32 0.11.0+dev）：fork 不打逐扇区行，只有摘要行
+    /// "main flash size: 0x100000, sector num:  0x100, sector size: 0x800,  bank size: 0x80000"
+    /// ——从 `sector num:` 取扇区数（hex/decimal 都认；多 bank 同值取最大）。fork 上 erase 的
+    /// 默认 last=-1 路径由此从「解析不出带指引报错」变为可用。
+    /// 一处都解析不出 → null（调用方走带指引报错）。</summary>
     internal static int? CountSectors(string info)
     {
         var max = -1;
         foreach (Match m in Regex.Matches(info, @"#\s*(\d+)\s*:"))
             max = Math.Max(max, int.Parse(m.Groups[1].Value));
-        return max < 0 ? null : max + 1;
+        if (max >= 0) return max + 1;
+
+        foreach (Match m in Regex.Matches(info, @"sector num:\s*(0x[0-9a-fA-F]+|\d+)"))
+        {
+            var t = m.Groups[1].Value;
+            var v = t.StartsWith("0x", StringComparison.OrdinalIgnoreCase)
+                ? int.Parse(t[2..], NumberStyles.HexNumber, CultureInfo.InvariantCulture)
+                : int.Parse(t, CultureInfo.InvariantCulture);
+            max = Math.Max(max, v);
+        }
+        return max < 0 ? null : max;
     }
 
     /// <summary>flash_write 的结论分类（P0-2，纯函数可单测）：verify 读回是唯一判据；

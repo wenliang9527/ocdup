@@ -234,4 +234,35 @@ public sealed class FlashToolsTests
     [InlineData("some output without sector rows")]
     public void CountSectors_Unparsable_ReturnsNull(string info)
         => Assert.Null(FlashTools.CountSectors(info));
+
+    // ── 批 T 真机定案（2026-12-07）：atopenocd fork 不打逐扇区行，只有 sector num 摘要行 ──
+
+    [Fact]
+    public void CountSectors_ForkSummaryLine_ParsesSectorCount()
+    {
+        // 真机原文(2026-12-07,at32f403axG):flash info 0 打三段同值摘要(算法横幅/protect check),
+        // 无任何 `#N:` 行——256 扇区须从摘要行取
+        var fork = "This is target at32f403axx algorithm\n" +
+                   "main flash size: 0x100000, sector num:  0x100, sector size: 0x800,  bank size: 0x80000\n" +
+                   "This is target at32f403axx algorithm\n" +
+                   "main flash size: 0x100000, sector num:  0x100, sector size: 0x800,  bank size: 0x80000\n" +
+                   "protect check\n" +
+                   "This is target at32f403axx algorithm\n" +
+                   "main flash size: 0x100000, sector num:  0x100, sector size: 0x800,  bank size: 0x80000";
+
+        Assert.Equal(256, FlashTools.CountSectors(fork));
+    }
+
+    [Fact]
+    public void CountSectors_ForkSummaryDecimal_AlsoAccepted()
+        => Assert.Equal(16, FlashTools.CountSectors("main flash size: 0x10000, sector num:  16, sector size: 0x800,  bank size: 0x8000"));
+
+    [Fact]
+    public void CountSectors_HashRowsWinOverSummary_WhenBothPresent()
+    {
+        // 主线形态优先(编号+1 语义与摘要行的「扇区数」语义不同,不混用)
+        var mixed = "# 2: 0x00001000 (0x800 2kB) not protected\n" +
+                    "main flash size: 0x100000, sector num:  0x100, sector size: 0x800";
+        Assert.Equal(3, FlashTools.CountSectors(mixed));
+    }
 }

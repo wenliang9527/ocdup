@@ -113,7 +113,10 @@ public static class Parsing
 
     /// <summary>
     /// 解析 OpenOCD `reg &lt;name&gt;` 的输出，取寄存器值。实测两种形态：
-    /// atopenocd（0.11.0+dev）"pc (/32): 0x080002ab62"（<b>冒号</b>），
+    /// atopenocd（0.11.0+dev）"pc (/32): 0x08005896"（<b>冒号</b>；批 T 真机定案 2026-12-07：
+    /// halt 态裸输出值是 8 位 hex——A-9 此前记载的 10 位形态 "0x080002ab62" 未再现，
+    /// uint 解析无溢出；另实测 running 态 fork 报 "Could not read register"，本解析只在
+    /// halt 后的 CoreRegsReportAsync 路径使用，不受影响），
     /// 主线旧版 "pc = 0x080002ad"（<b>等号</b>）——逐行找第一个 '=' 或 ':'，
     /// 其后第一个 hex token（0x 前缀可有可无）即值；分隔符后是普通文本的行
     /// （日志前缀/错误文本）整行跳过。全部行都取不到 → null（best-effort 调用方只少一行）。

@@ -103,6 +103,22 @@ e2e 55 段、面板四套件 250、预算 25,307 ≤ 25,500。
 | C12 | RttCli 重试只捕 SocketException | RttCli.cs:184–195 | 加 IOException / ObjectDisposedException |
 | C13 | DoctorCli 不可取消 | DoctorCli.cs:149 | ExecuteAsync 透传 ct |
 
+## 批 T:真机验证(2026-12-07 执行,AT32F403AVGT7 灌装工装板 + 有线 CMSIS-DAP/DAPLink + atopenocd-py32)
+
+> **执行记录**:三轮只读链(doctor → connect → flash_info → read_memory text/json → verify×3 →
+> list/read_variable → halt/resume → 降级探针 ×5 → disconnect)经 MCP stdio 驱动脚本跑通,
+> 产物三件:① **A-9 定案**——halt 态裸 `reg pc` = `pc (/32): 0x08005896`(冒号+(/32) 结构同
+> 注释,值 8 位 hex;此前记载的 10 位 `0x080002ab62` 未再现),解析代码无需动,注释已修正;
+> 附带实测 running 态 fork 报 "Could not read register"(ocd.json reg 只在 halt 后的
+> CoreRegsReportAsync 路径使用,不受影响);② **F-2 定案**——fork 的 `flash info` 不打逐扇区行,
+> 只有摘要行 `sector num: 0x100`,CountSectors 原实现解析不到 → 真机产物 = CountSectors 加
+> 摘要行 fallback(hex/decimal 都认,# 行优先;+3 单测,真机原文逐字入测)→ **fork 上 erase 的
+> 默认 last=-1 从「解析不出带指引报错」变为可用**(v0.4.47);③ verify 三镜像(hex/axf-1130、
+> hex-1030backup)halt 态全 FAILED——**板上固件与三个已知镜像都不匹配**,flash_write halt 行为
+> 的真烧验证需先定"烧哪个版本"(固件发布决策,等用户拍板);④ 其余全绿:connect 认芯
+> (0x344→AT32F403A)+双 bank 布局、向量表读、s_po@0x20000069/s_ax@0x2000150c 符号读写路径、
+> halt/resume、降级探针 5 发未触发(偶发,e2e 已有确定性覆盖)、C7 慢启动场景未复现(继续挂起)。
+
 ### 明确不做(理由在案)
 
 - **C7 就绪判定"连续 3 拍"偏严**(OpenOcdLauncher.cs:251–276):放宽引入"半就绪后端"风险,
