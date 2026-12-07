@@ -19,6 +19,9 @@ public static class WatchCli
     internal const int ExitUsage = 2;
     internal const int ExitBackend = 3;
 
+    // RunAsync 是编排器（P2-8 拆分）：选项/权限/符号装载的守门 → 逐名解析（纯函数面）
+    // → 开场清单 → 采样主循环。行为与拆分前逐字一致（stderr/stdout 分流、退出码、
+    // Ctrl+C 与 30 连败的收尾形态全保留）。
     public static async Task<int> RunAsync(string[] args)
     {
         var options = WatchOptions.Parse(args);
@@ -45,51 +48,19 @@ public static class WatchCli
             return ExitUsage;
         }
 
-        // 逐名解析：精确命中才可盯；>4 字节警告跳过（watch 只盯标量，大对象用 dump_memory）；
-        // 重名/未找到给出与 read_variable 同款的引导。全部落空 = 退出。
-        var watchable = new List<ElfSymbol>();
-        foreach (var name in options.Names)
-        {
-            var exact = symbols.Where(s => s.Name == name).ToList();
-            if (exact.Count > 1)
-            {
-                Console.Error.WriteLine($"ERROR: '{name}' is defined at {exact.Count} addresses (static in multiple units?) - " +
-                                        "watch by address is not supported; rename or pick one via dump_memory.");
-                continue;
-            }
-            var symbol = exact.SingleOrDefault();
-            if (symbol is null)
-            {
-                var ci = symbols.Where(s => s.Name.Equals(name, StringComparison.OrdinalIgnoreCase)).Take(3).ToList();
-                Console.Error.WriteLine($"ERROR: variable '{name}' not found in the symbol table" +
-                                        (ci.Count > 0 ? " (names are case-sensitive). Did you mean: " + string.Join(", ", ci.Select(s => s.Name)) + "?" : "."));
-                continue;
-            }
-            if (symbol.Size is not (1 or 2 or 4))
-            {
-                Console.Error.WriteLine($"WARNING: skipping '{name}' ({symbol.Size} bytes) - watch covers 1/2/4-byte scalars; " +
-                                        $"use dump_memory at {Parsing.Hex(symbol.Address)} for bigger objects.");
-                continue;
-            }
-            watchable.Add(symbol);
-        }
-
+        // 逐名解析（见 ResolveWatchableSymbols）；全部落空 = 退出。
+        var watchable = ResolveWatchableSymbols(symbols, options.Names, Console.Error);
         if (watchable.Count == 0)
         {
             Console.Error.WriteLine("ERROR: nothing to watch. list_variables shows what the ELF contains.");
             return ExitUsage;
         }
 
-        var pad = watchable.Max(s => s.Name.Length);
         // v0.4.30：csv 形态下人读信息（banner/变量清单/收尾）一律走 stderr——stdout 只许出现
         // CSV 表头与数据行，`> log.csv` 才拿得到干净可画曲线的文件（与 rtt 的「数据 stdout /
         // 进度 stderr」同一纪律；此前 banner 混进 stdout，绘图工具直接噎住）。
-        var notes = WatchCli.NotesToStderr(options.Format) ? Console.Error : Console.Out;
-        notes.WriteLine($"ocdup watch: {watchable.Count} variable(s) every {options.IntervalMs}ms " +
-                        $"(format={options.Format}, halt={options.Halt switch { true => "on (firmware pauses each sample)", false => "off" }})");
-        foreach (var s in watchable)
-            notes.WriteLine($"  {s.Name.PadRight(pad)} @ {Parsing.Hex(s.Address)} ({s.Size} bytes)");
-        notes.WriteLine("Ctrl+C to stop.");
+        var notes = NotesToStderr(options.Format) ? Console.Error : Console.Out;
+        WriteBanner(notes, watchable, options);
 
         using var cts = new CancellationTokenSource();
         Console.CancelKeyPress += (_, e) =>
@@ -101,17 +72,97 @@ public static class WatchCli
         if (options.Format == "csv")
             Console.WriteLine("time," + string.Join(",", watchable.Select(s => s.Name)));
 
+        // OCE 不会从这里穿出：SampleLoopAsync 把 Ctrl+C 捕获为 Cancelled=true 并把累计
+        // 采样数随元组带回（t-0453 复核 P1-1——OCE 穿出会让调用方元组赋值整体不完成，
+        // done 行恒打 0；双版本真对照实证过）。
+        var (samples, backendLost, cancelled) =
+            await SampleLoopAsync(cfg, watchable, options, cts.Token).ConfigureAwait(false);
+
+        if (backendLost)
+            return ExitBackend; // 与拆分前一致：后端判定丢失时不打 done 行
+
+        // Ctrl+C：正常收尾。--halt 时收尾 resume 已在 SampleCoreAsync 的 finally 里发出
+        //（v0.4.35 起含取消落在 halt 窗口的情形）；这里只提示核实目标状态。
+        if (cancelled && options.Halt)
+            notes.WriteLine("Ctrl+C: the final resume was sent; if the target still looks halted, run `resume` to check.");
+
+        notes.WriteLine($"done: {samples} sample(s).");
+        return 0;
+    }
+
+    /// <summary>
+    /// 逐名解析（P2-8 拆出的纯函数面，err 可注入便于单测）：精确命中才可盯；>4 字节警告跳过
+    /// （watch 只盯标量，大对象用 dump_memory）；重名/未找到给出与 read_variable 同款的引导。
+    /// </summary>
+    internal static List<ElfSymbol> ResolveWatchableSymbols(
+        List<ElfSymbol> symbols, IReadOnlyList<string> names, TextWriter err)
+    {
+        var watchable = new List<ElfSymbol>();
+        foreach (var name in names)
+        {
+            var exact = symbols.Where(s => s.Name == name).ToList();
+            if (exact.Count > 1)
+            {
+                err.WriteLine($"ERROR: '{name}' is defined at {exact.Count} addresses (static in multiple units?) - " +
+                              "watch by address is not supported; rename or pick one via dump_memory.");
+                continue;
+            }
+            var symbol = exact.SingleOrDefault();
+            if (symbol is null)
+            {
+                var ci = symbols.Where(s => s.Name.Equals(name, StringComparison.OrdinalIgnoreCase)).Take(3).ToList();
+                err.WriteLine($"ERROR: variable '{name}' not found in the symbol table" +
+                              (ci.Count > 0 ? " (names are case-sensitive). Did you mean: " + string.Join(", ", ci.Select(s => s.Name)) + "?" : "."));
+                continue;
+            }
+            if (symbol.Size is not (1 or 2 or 4))
+            {
+                err.WriteLine($"WARNING: skipping '{name}' ({symbol.Size} bytes) - watch covers 1/2/4-byte scalars; " +
+                              $"use dump_memory at {Parsing.Hex(symbol.Address)} for bigger objects.");
+                continue;
+            }
+            watchable.Add(symbol);
+        }
+        return watchable;
+    }
+
+    /// <summary>开场清单（变量/间隔/形态/halt）——写往 notes（csv=stderr，pretty=stdout，见 NotesToStderr）。</summary>
+    private static void WriteBanner(TextWriter notes, List<ElfSymbol> watchable, WatchOptions options)
+    {
+        var pad = watchable.Max(s => s.Name.Length);
+        notes.WriteLine($"ocdup watch: {watchable.Count} variable(s) every {options.IntervalMs}ms " +
+                        $"(format={options.Format}, halt={options.Halt switch { true => "on (firmware pauses each sample)", false => "off" }})");
+        foreach (var s in watchable)
+            notes.WriteLine($"  {s.Name.PadRight(pad)} @ {Parsing.Hex(s.Address)} ({s.Size} bytes)");
+        notes.WriteLine("Ctrl+C to stop.");
+    }
+
+    /// <summary>
+    /// 采样主循环（P2-8 拆出）：PeriodicTimer 每拍采一组值并按格式渲染到 stdout。
+    /// 单拍失败提示走 Console.Error（独立于 notes 的人读通道，与拆分前一致）；失败按
+    /// 1/10/30 梯度提示并计数续跑。Ctrl+C 在本方法内捕获为 Cancelled=true——OCE 不能
+    /// 穿出：穿出时调用方的元组赋值整体不完成，累计采样数会丢成 0、done 行打错计数
+    ///（t-0453 复核 P1-1）。返回 (完成采样数, 后端是否判定丢失, 是否 Ctrl+C 收尾)——
+    /// 30 连败 = backendLost=true（调用方直接 ExitBackend，不打 done 行，与拆分前
+    /// `return ExitBackend` 的收尾形态一致）。execute 为测试接缝（null = 生产通道
+    /// BackendSession.Instance.ExecuteAsync，采样走 <see cref="SampleCoreAsync"/>）。
+    /// </summary>
+    internal static async Task<(int Samples, bool BackendLost, bool Cancelled)> SampleLoopAsync(
+        OcdConfig cfg, List<ElfSymbol> watchable, WatchOptions options, CancellationToken ct,
+        ExecuteFn? execute = null)
+    {
+        var exec = execute ?? BackendSession.Instance.ExecuteAsync;
         using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(options.IntervalMs));
         var samples = 0;
         var failures = 0;
         try
         {
-            while (await timer.WaitForNextTickAsync(cts.Token).ConfigureAwait(false))
+            while (await timer.WaitForNextTickAsync(ct).ConfigureAwait(false))
             {
                 List<uint> values;
                 try
                 {
-                    values = await SampleAsync(cfg, watchable, options.Halt, cts.Token).ConfigureAwait(false);
+                    values = await SampleCoreAsync(exec, cfg, watchable, options.Halt, ct).ConfigureAwait(false);
                     failures = 0;
                 }
                 catch (BackendException ex)
@@ -125,7 +176,7 @@ public static class WatchCli
                     if (failures >= 30)
                     {
                         Console.Error.WriteLine("ERROR: 30 consecutive failed samples - the backend is probably gone. Exiting.");
-                        return ExitBackend;
+                        return (samples, true, false);
                     }
                     continue;
                 }
@@ -138,17 +189,13 @@ public static class WatchCli
                 if (options.Count > 0 && samples >= options.Count)
                     break;
             }
+            return (samples, false, false);
         }
         catch (OperationCanceledException)
         {
-            // Ctrl+C：正常收尾。--halt 时收尾 resume 已在 SampleCoreAsync 的 finally 里发出
-            //（v0.4.35 起含取消落在 halt 窗口的情形）；这里只提示核实目标状态。
-            if (options.Halt)
-                notes.WriteLine("Ctrl+C: the final resume was sent; if the target still looks halted, run `resume` to check.");
+            // Ctrl+C：正常收尾形态之一（与 --count 到量同级），累计值必须随元组带回。
+            return (samples, false, true);
         }
-
-        notes.WriteLine($"done: {samples} sample(s).");
-        return 0;
     }
 
     /// <summary>
@@ -158,14 +205,7 @@ public static class WatchCli
     internal static bool NotesToStderr(string format) =>
         string.Equals(format, "csv", StringComparison.OrdinalIgnoreCase);
 
-    /// <summary>
-    /// 采一拍：逐变量 mdw 对齐字；--halt 时先 halt 200ms 再读、finally 里 resume。
-    /// 走 BackendSession 单例；测试走 <see cref="SampleCoreAsync"/> 接缝。
-    /// </summary>
-    private static Task<List<uint>> SampleAsync(OcdConfig cfg, List<ElfSymbol> vars, bool halt, CancellationToken ct) =>
-        SampleCoreAsync(BackendSession.Instance.ExecuteAsync, cfg, vars, halt, ct);
-
-    /// <summary>SampleAsync 的执行通道接缝（签名与 BackendSession.ExecuteAsync 一致），测试注入假通道。</summary>
+    /// <summary>采样执行通道接缝（签名与 BackendSession.ExecuteAsync 一致），测试注入假通道。</summary>
     internal delegate Task<string> ExecuteFn(OcdConfig cfg, string command, bool startIfNeeded, CancellationToken ct, string op);
 
     /// <summary>

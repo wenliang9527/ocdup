@@ -196,4 +196,90 @@ public sealed class WatchCliTests : IDisposable
     {
         Assert.Equal(expected, WatchCli.NotesToStderr(format));
     }
+
+    // ── ResolveWatchableSymbols（v0.4.53 P2-8 从 RunAsync 拆出的逐名解析纯函数面）──
+
+    [Fact]
+    public void ResolveWatchable_ExactHitsSelected_OversizeSkippedWithWarning()
+    {
+        var symbols = new List<ElfSymbol>
+        {
+            new("gCounter", 0x20000004, 4),
+            new("gBig", 0x20000010, 8),
+            new("flag", 0x20000020, 1),
+        };
+        var err = new StringWriter();
+
+        var watchable = WatchCli.ResolveWatchableSymbols(
+            symbols, new[] { "gCounter", "gBig", "flag" }, err);
+
+        Assert.Equal(new[] { "gCounter", "flag" }, watchable.Select(s => s.Name));
+        var text = err.ToString();
+        Assert.Contains("WARNING: skipping 'gBig' (8 bytes)", text);
+        Assert.Contains("use dump_memory at 0x20000010", text);
+    }
+
+    [Fact]
+    public void ResolveWatchable_DuplicateAddress_SkippedWithGuidance()
+    {
+        // 重名（static in multiple units）：无法按名唯一落址 → 跳过并给 dump_memory 引导。
+        var symbols = new List<ElfSymbol> { new("dup", 0x20000000, 4), new("dup", 0x20000008, 4) };
+        var err = new StringWriter();
+
+        var watchable = WatchCli.ResolveWatchableSymbols(symbols, new[] { "dup" }, err);
+
+        Assert.Empty(watchable);
+        Assert.Contains("is defined at 2 addresses", err.ToString());
+    }
+
+    [Fact]
+    public void ResolveWatchable_NotFound_GivesCaseInsensitiveSuggestions()
+    {
+        // 未找到：给最多 3 个大小写不敏感的「Did you mean」建议（与 read_variable 同款引导）。
+        // 夹具用 4 个 gcount 的大小写变体（长度一致才可能命中——gCounter 这类长名不算），
+        // 顺带钉死 Take(3) 封顶：4 个候选只报前 3 个（按符号表顺序）。
+        var symbols = new List<ElfSymbol>
+        {
+            new("GCount", 0x20000004, 4),
+            new("gcounT", 0x20000008, 4),
+            new("GCOUNT", 0x2000000C, 4),
+            new("gCOUNt", 0x20000010, 4),
+        };
+        var err = new StringWriter();
+
+        var watchable = WatchCli.ResolveWatchableSymbols(symbols, new[] { "gcount" }, err);
+
+        Assert.Empty(watchable);
+        var text = err.ToString();
+        Assert.Contains("variable 'gcount' not found in the symbol table", text);
+        Assert.Contains("Did you mean: GCount, gcounT, GCOUNT?", text);
+    }
+
+    [Fact]
+    public async Task SampleLoop_CtrlCMidRun_CarriesSampleCountOut()
+    {
+        // t-0453 复核 P1-1 回归钉：Ctrl+C（OCE）必须被 SampleLoopAsync 内部捕获、
+        // 累计采样数随元组带回——首版拆分让 OCE 穿出，调用方元组赋值整体不完成，
+        // done 行恒打 "done: 0"（复核用双版本同夹具对照实证：23 拍后取消，旧版
+        // done: 23 / 首版 done: 0）。夹具：假通道第 3 拍后取消 → 第 4 拍 OCE。
+        var vars = new List<ElfSymbol> { new("gCounter", 0x20000004, 4) };
+        using var cts = new CancellationTokenSource();
+        var calls = 0;
+
+        var (samples, backendLost, cancelled) = await WatchCli.SampleLoopAsync(
+            Config(),
+            vars,
+            WatchOptions.Parse(new[] { "--name", "gCounter", "--interval", "20" }),
+            cts.Token,
+            (cfg, cmd, start, ct, op) =>
+            {
+                if (Interlocked.Increment(ref calls) == 3)
+                    cts.Cancel();
+                return Task.FromResult("0x20000004: 0000002a ");
+            });
+
+        Assert.Equal(3, samples);   // 取消前的 3 拍累计值不能丢
+        Assert.False(backendLost);
+        Assert.True(cancelled);
+    }
 }

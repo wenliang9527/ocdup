@@ -92,102 +92,161 @@ public static class RttCli
         return exitCode;
     }
 
+    // RunCoreAsync 是编排器（P2-8 拆分）：六个编号阶段各归其位——
+    // setup → start+控制块确认 → --info → rtt server → 连数据端口 → 流式。
+    // 每个阶段一个私有助手，行为与拆分前逐字一致（stderr 文案/退出码/ConfigureAwait 全保留）。
     private static async Task<int> RunCoreAsync(OcdConfig cfg, RttOptions options, CancellationToken ct)
     {
         // 1. setup：注册控制块搜索（fork：valid any time；成功时 capture 无输出）
+        if (!await SetupControlBlockAsync(cfg, options, ct))
+            return ExitCode(RttFailure.Runtime);
+
+        // 2+3. start（fork 显式启动轮询；上游 0.11 的 setup 自带 start，这里不适用）+
+        //    扫 openocd stdout 确认控制块（fork 找不到时只发日志、不返回 TCL 错）。
+        var (controlBlockAddress, confirmed) = await StartAndConfirmControlBlockAsync(cfg, ct);
+        if (!confirmed)
+            return ExitCode(RttFailure.Runtime);
+
+        // --info：只报通道清单，不开数据流。
+        if (options.Info)
+            return await PrintChannelsAsync(cfg, ct);
+
+        // 4. rtt server：让 openocd 在本机开一个 TCP 端口转发该上行通道。
+        if (!await StartServerAsync(cfg, options, ct))
+            return ExitCode(RttFailure.Runtime);
+
+        // 5+6. 连上数据端口（短重试）→ 原始字节直通 stdout。
+        using var tcp = await ConnectDataPortAsync(options, ct);
+        return await StreamAsync(tcp, options, controlBlockAddress, ct);
+    }
+
+    /// <summary>阶段 1：rtt setup 注册控制块搜索。false = 被拒（错误已写 stderr）。</summary>
+    private static async Task<bool> SetupControlBlockAsync(OcdConfig cfg, RttOptions options, CancellationToken ct)
+    {
         var setupOutput = (await BackendSession.Instance.ExecuteAsync(
             cfg, BuildSetupCommand(options), startIfNeeded: true, ct, op: OpNames.Rtt)).Trim();
-        if (!SetupAccepted(setupOutput))
-        {
-            Console.Error.WriteLine("ERROR: 'rtt setup' was rejected by the backend: " +
-                (setupOutput.Length == 0 ? "(no output)" : setupOutput));
-            return ExitCode(RttFailure.Runtime);
-        }
+        if (SetupAccepted(setupOutput)) return true;
 
-        // 2. start：fork 语义是显式启动轮询（上游 0.11 的 setup 自带 start，这里不适用）。
-        //    游标基线取在 start 之前——控制块搜索结论只可能出现在这之后。
+        Console.Error.WriteLine("ERROR: 'rtt setup' was rejected by the backend: " +
+            (setupOutput.Length == 0 ? "(no output)" : setupOutput));
+        return false;
+    }
+
+    /// <summary>
+    /// 阶段 2+3：rtt start（游标基线取在 start 之前——控制块搜索结论只可能出现在这之后）+
+    /// 确认控制块。fork 找不到时只发日志（"No control block found"）、不返回错误，不扫日志
+    /// 就会以为一切正常、然后对着一个永不产出的 TCP 端口干等。只有 ocdup 自拉的后端才有
+    /// 捕获；外部监听时跳过扫描并如实说明（开流提示里带 external listener 注记）。
+    /// 返回 (控制块地址, 是否继续)：NotFound / Ctrl+C → false（NotFound 的错误已写 stderr，
+    /// 两者的退出码同为 Runtime）；扫描超时 → (null, true)——带 stderr 提示继续开流，
+    /// 让 --seconds/--lines 的兜底语义有明确的解释。
+    /// </summary>
+    private static async Task<(long? Address, bool Confirmed)> StartAndConfirmControlBlockAsync(
+        OcdConfig cfg, CancellationToken ct)
+    {
         var cursor = BackendSession.Instance.TotalLinesAppended;
         await BackendSession.Instance.ExecuteAsync(cfg, BuildStartCommand(),
             startIfNeeded: false, ct, op: OpNames.Rtt).ConfigureAwait(false);
 
-        // 3. 确认控制块：fork 找不到时只发日志（"No control block found"）、不返回错误，
-        //    不扫日志就会以为一切正常、然后对着一个永不产出的 TCP 端口干等。
-        //    只有 ocdup 自拉的后端才有捕获；外部监听时跳过扫描并如实说明。
-        long? controlBlockAddress = null;
-        if (BackendSession.Instance.CapturesProcessOutput)
+        if (!BackendSession.Instance.CapturesProcessOutput)
+            return (null, true); // 外部监听：无捕获可扫
+
+        var scanDeadline = DateTime.UtcNow + ControlBlockScanBudget;
+        while (DateTime.UtcNow < scanDeadline)
         {
-            var scanDeadline = DateTime.UtcNow + ControlBlockScanBudget;
-            while (DateTime.UtcNow < scanDeadline)
+            var lines = BackendSession.Instance.TakeNewLines(ref cursor);
+            if (ScanControlBlockLines(lines) is { } hit)
             {
-                var lines = BackendSession.Instance.TakeNewLines(ref cursor);
-                if (ScanControlBlockLines(lines) is { } hit)
+                if (hit.Outcome == ControlBlockOutcome.NotFound)
                 {
-                    if (hit.Outcome == ControlBlockOutcome.NotFound)
-                    {
-                        Console.Error.WriteLine(
-                            "ERROR: the RTT control block was not found in the searched area. " +
-                            "Find the exact placement in the firmware map file (symbol _SEGGER_RTT) and pass it via " +
-                            "--address (e.g. --address 0x20000100), or widen the search with --size.");
-                        return ExitCode(RttFailure.Runtime);
-                    }
-                    controlBlockAddress = hit.Address;
-                    break;
+                    Console.Error.WriteLine(
+                        "ERROR: the RTT control block was not found in the searched area. " +
+                        "Find the exact placement in the firmware map file (symbol _SEGGER_RTT) and pass it via " +
+                        "--address (e.g. --address 0x20000100), or widen the search with --size.");
+                    return (null, false);
                 }
-                try { await Task.Delay(100, ct).ConfigureAwait(false); }
-                catch (OperationCanceledException) { return ExitCode(RttFailure.Runtime); }
+                return (hit.Address, true);
             }
-
-            // 扫描超时（有捕获但没等到结论）：不能静默开流——固件没跑 RTT / 搜索区不对时，
-            // 数据面会永远安静，用户只会看到干等。给一句 stderr 提示，让 --seconds/--lines
-            // 的兜底语义有明确的解释。
-            if (controlBlockAddress is null)
-                Console.Error.WriteLine(
-                    $"ocdup rtt: control block not confirmed within {ControlBlockScanBudget.TotalSeconds:0}s - " +
-                    "the stream may stay empty. Check that the firmware actually uses RTT, and pass the exact " +
-                    "_SEGGER_RTT address from the firmware map file via --address.");
+            try { await Task.Delay(100, ct).ConfigureAwait(false); }
+            catch (OperationCanceledException) { return (null, false); }
         }
 
-        // --info：只报通道清单，不开数据流。
-        if (options.Info)
-        {
-            var channels = (await BackendSession.Instance.ExecuteAsync(cfg, BuildChannelsCommand(),
-                startIfNeeded: false, ct, op: OpNames.Rtt)).Trim();
-            Console.WriteLine(channels.Length == 0
-                ? "(the backend produced no channel listing)"
-                : channels);
-            return ExitCode(RttFailure.None);
-        }
+        // 扫描超时（有捕获但没等到结论）：不能静默开流——固件没跑 RTT / 搜索区不对时，
+        // 数据面会永远安静，用户只会看到干等。
+        Console.Error.WriteLine(
+            $"ocdup rtt: control block not confirmed within {ControlBlockScanBudget.TotalSeconds:0}s - " +
+            "the stream may stay empty. Check that the firmware actually uses RTT, and pass the exact " +
+            "_SEGGER_RTT address from the firmware map file via --address.");
+        return (null, true);
+    }
 
-        // 4. rtt server：让 openocd 在本机开一个 TCP 端口转发该上行通道。
+    /// <summary>--info：只报通道清单，不开数据流。</summary>
+    private static async Task<int> PrintChannelsAsync(OcdConfig cfg, CancellationToken ct)
+    {
+        var channels = (await BackendSession.Instance.ExecuteAsync(cfg, BuildChannelsCommand(),
+            startIfNeeded: false, ct, op: OpNames.Rtt)).Trim();
+        Console.WriteLine(channels.Length == 0
+            ? "(the backend produced no channel listing)"
+            : channels);
+        return ExitCode(RttFailure.None);
+    }
+
+    /// <summary>阶段 4：rtt server 在本机开 TCP 转发端口。false = 被拒（错误已写 stderr）。</summary>
+    private static async Task<bool> StartServerAsync(OcdConfig cfg, RttOptions options, CancellationToken ct)
+    {
         var serverOutput = (await BackendSession.Instance.ExecuteAsync(cfg, BuildServerStartCommand(options),
             startIfNeeded: false, ct, op: OpNames.Rtt)).Trim();
-        if (!SetupAccepted(serverOutput))
-        {
-            Console.Error.WriteLine("ERROR: 'rtt server start' was rejected by the backend: " +
-                (serverOutput.Length == 0 ? "(no output)" : serverOutput) +
-                $" - is port {options.Port} already taken? Pass --port <n> to pick another.");
-            return ExitCode(RttFailure.Runtime);
-        }
+        if (SetupAccepted(serverOutput)) return true;
 
-        // 5. 连上数据端口（rtt server 在命令返回时可能还没开始 accept，短重试）。
-        using var tcp = new TcpClient();
-        var connectDeadline = DateTime.UtcNow + ConnectBudget;
-        while (true)
+        Console.Error.WriteLine("ERROR: 'rtt server start' was rejected by the backend: " +
+            (serverOutput.Length == 0 ? "(no output)" : serverOutput) +
+            $" - is port {options.Port} already taken? Pass --port <n> to pick another.");
+        return false;
+    }
+
+    /// <summary>
+    /// 阶段 5：连上数据端口——rtt server 在命令返回时可能还没开始 accept，短重试。
+    /// 批 C12：补 IOException / ObjectDisposedException——数据端口假服务端重启窗口里
+    /// 可能以非 SocketException 形态拒绝，只捕 SocketException 会把可重试错误漏成失败。
+    /// 预算耗尽后的异常原样上抛（RunAsync 的 SocketException/IOException catch 定 Data 退出码）；
+    /// 异常路径先释放本方法自建的 TcpClient 再上抛（t-0453 复核 P3-1：所有权在成功返回时
+    /// 才移交调用方，拆分前由 RunCoreAsync 作用域的 using 在栈展开中兜底）。
+    /// </summary>
+    private static async Task<TcpClient> ConnectDataPortAsync(RttOptions options, CancellationToken ct)
+    {
+        var tcp = new TcpClient();
+        try
         {
-            try
+            var connectDeadline = DateTime.UtcNow + ConnectBudget;
+            while (true)
             {
-                await tcp.ConnectAsync("127.0.0.1", options.Port, ct).ConfigureAwait(false);
-                break;
-            }
-            catch (Exception ex) when (ex is (SocketException or IOException or ObjectDisposedException)
-                && DateTime.UtcNow < connectDeadline)
-            {
-                // 批 C12：补 IOException / ObjectDisposedException——数据端口假服务端重启窗口里
-                // 可能以非 SocketException 形态拒绝，只捕 SocketException 会把可重试错误漏成失败。
-                await Task.Delay(100, ct).ConfigureAwait(false);
+                try
+                {
+                    await tcp.ConnectAsync("127.0.0.1", options.Port, ct).ConfigureAwait(false);
+                    return tcp;
+                }
+                catch (Exception ex) when (ex is (SocketException or IOException or ObjectDisposedException)
+                    && DateTime.UtcNow < connectDeadline)
+                {
+                    await Task.Delay(100, ct).ConfigureAwait(false);
+                }
             }
         }
+        catch
+        {
+            tcp.Dispose();
+            throw;
+        }
+    }
 
+    /// <summary>
+    /// 阶段 6：数据面——原始字节直通 stdout（不重新编码；二进制协议友好）。
+    /// --seconds 到点 / --lines/--bytes 限额到达 / 对端断开都正常收尾，各带一句 stderr 说明；
+    /// 收尾统一打 done 统计行。
+    /// </summary>
+    private static async Task<int> StreamAsync(
+        TcpClient tcp, RttOptions options, long? controlBlockAddress, CancellationToken ct)
+    {
         Console.Error.WriteLine(
             $"ocdup rtt: streaming channel {options.Channel}" +
             (controlBlockAddress is { } cb ? $", control block at {Parsing.Hex(cb)}" : "") +
@@ -195,7 +254,6 @@ public static class RttCli
             (BackendSession.Instance.CapturesProcessOutput ? "" : " (external listener: control block not verified)") +
             " - Ctrl+C to stop.");
 
-        // 6. 数据面：原始字节直通 stdout（不重新编码；二进制协议友好）。
         long totalBytes = 0;
         long totalLines = 0;
         var stream = tcp.GetStream();

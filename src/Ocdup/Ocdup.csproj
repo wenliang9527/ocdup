@@ -7,7 +7,7 @@
     <Nullable>enable</Nullable>
     <RootNamespace>Ocdup</RootNamespace>
     <AssemblyName>ocdup</AssemblyName>
-    <Version>0.4.52</Version>
+    <Version>0.4.53</Version>
     <InvariantGlobalization>true</InvariantGlobalization>
   </PropertyGroup>
 

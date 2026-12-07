@@ -11,3 +11,7 @@ LOCAL-MACHINE.md
 __pycache__/
 node_modules/
 .zcode/
+# 环境枚举/协作总线的落盘残留（t-0453 复核 §6 勘误：v0.4.51 删防御规则时产生机制仍在，
+# 目录实测重生——规则回补，提交纪律仍以显式点名文件为主）
+/%SystemDrive%/
+.agent-bus/
