@@ -28,11 +28,23 @@ public static class RawCommandPolicy
     }
 
     /// <summary>
-    /// 评估整条命令：按 ';' 切段逐段分类，任一段被拦即返回 BLOCKED 文案
-    /// （6.3 约定：拦截必须带「怎么做」的指引）；返回 null = 全部放行。
+    /// 评估整条命令：先做 capture 包裹层完整性校验（P2-1，按整条命令计），再按 ';' 切段
+    /// 逐段分类，任一段被拦即返回 BLOCKED 文案（6.3 约定：拦截必须带「怎么做」的指引）；
+    /// 返回 null = 全部放行。
     /// </summary>
     public static string? Evaluate(OcdConfig cfg, string command)
     {
+        // P2-1（audit-2026-11-01 D7-2）：capture 包裹层完整性。传输层把每条命令包成
+        // capture { … }——段内不配对的 '}' 会提前闭合包裹层，其后的文本在包裹层**之外**
+        // 执行（分类所见与 TCL 所执行的对应关系被破坏）；不配对的 '{' 则吞掉包裹层收尾、
+        // 应答错位。按整条命令计（';' 可能落在花括号内，按段计会误杀 script { a ; b }）；
+        // 双引号内的花括号按字面量。
+        if (!BracesBalanced(command))
+            return "BLOCKED: unbalanced '{' or '}' breaks the capture {…} wrapper around raw commands - " +
+                   "text after an extra '}' would run OUTSIDE the wrapper (no longer matching what was classified), " +
+                   "and an extra '{' swallows the wrapper's closing brace. Balance the braces, or split into " +
+                   "multiple run_command calls. See show_config.";
+
         foreach (var segment in Segment(command))
         {
             var head = FirstToken(segment);
@@ -60,6 +72,35 @@ public static class RawCommandPolicy
         }
 
         return null;
+    }
+
+    /// <summary>
+    /// P2-1：花括号配对校验（整条命令；双引号内的花括号/引号按字面量，支持 \ 转义）。
+    /// '$var' 维持 P3 残留原判：变量展开发生在分类之后，但利用它需要先在同一个 openocd
+    /// 会话里布置变量，且 raw 通道本身有 allow_raw_command（默认 false）授权闸。
+    /// </summary>
+    public static bool BracesBalanced(string command)
+    {
+        var depth = 0;
+        var inQuote = false;
+        for (var i = 0; i < command.Length; i++)
+        {
+            var c = command[i];
+            if (inQuote)
+            {
+                if (c == '\\' && i + 1 < command.Length) { i++; continue; } // 引号内 \" 转义
+                if (c == '"') inQuote = false;
+                continue;
+            }
+            if (c == '"') { inQuote = true; continue; }
+            if (c == '{') depth++;
+            else if (c == '}')
+            {
+                depth--;
+                if (depth < 0) return false; // 多余的 '}':提前闭合包裹层
+            }
+        }
+        return depth == 0; // 非零 = 有 '{' 未闭合:吞掉包裹层收尾
     }
 
     /// <summary>

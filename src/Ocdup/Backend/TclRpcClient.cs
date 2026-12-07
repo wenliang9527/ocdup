@@ -32,6 +32,13 @@ public sealed class TclRpcClient : IDisposable
     /// <summary>响应分隔符（OpenOCD 的 TCL-RPC 协议终止字节）。</summary>
     public const byte Delimiter = 0x1A;
 
+    /// <summary>
+    /// P2-4（audit-2026-11-01）：单条应答的字节上限。合法 TCL-RPC 应答是文本
+    /// （banks / targets / 错误文本），MB 级封顶绰绰有余；后端持续不发 0x1a 时
+    /// 此前的累积无上限（理论 OOM 面）。触顶按通道故障处理（脏标记由 finally 置起）。
+    /// </summary>
+    public const int MaxReplyBytes = 8 * 1024 * 1024;
+
     private readonly TcpClient _client;
     private readonly NetworkStream _stream;
     private readonly SemaphoreSlim _gate = new(1, 1);
@@ -144,6 +151,12 @@ public sealed class TclRpcClient : IDisposable
                     break;
                 }
                 payload.Write(_buffer, 0, read);
+                // P2-4：终止符迟迟不来就封顶（对端卡死 / 非 OpenOCD 进程占口），
+                // 把静默 OOM 变成一句可诊断的通道故障。
+                if (payload.Length > MaxReplyBytes)
+                    throw new InvalidDataException(
+                        $"TCL-RPC reply exceeded {MaxReplyBytes / (1024 * 1024)} MB without a 0x1a terminator - " +
+                        "the backend looks stuck, or whatever answers on this port is not OpenOCD.");
             }
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)

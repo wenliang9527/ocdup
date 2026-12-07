@@ -24,6 +24,7 @@ public sealed class TclRpcClientTests
         private readonly bool _respond;
         private readonly int _chunkSize;
         private readonly int _firstResponseDelayMs;
+        private readonly int _endlessReplyBytes;
         private readonly List<string> _commands = new();
         private readonly List<string> _rawFrames = new();
         private int _responded;
@@ -33,12 +34,13 @@ public sealed class TclRpcClientTests
         public IReadOnlyList<string> RawFrames { get { lock (_rawFrames) return _rawFrames.ToList(); } }
 
         public FakeTclServer(Func<string, string>? responder = null, bool respond = true, int chunkSize = 0,
-            int firstResponseDelayMs = 0)
+            int firstResponseDelayMs = 0, int endlessReplyBytes = 0)
         {
             _responder = responder ?? (_ => "ok");
             _respond = respond;
             _chunkSize = chunkSize;
             _firstResponseDelayMs = firstResponseDelayMs;
+            _endlessReplyBytes = endlessReplyBytes;
             _listener = new TcpListener(IPAddress.Loopback, 0);
             _listener.Start();
             Port = ((IPEndPoint)_listener.LocalEndpoint).Port;
@@ -85,6 +87,23 @@ public sealed class TclRpcClientTests
                             var command = Unwrap(raw);
                             lock (_commands) _commands.Add(command);
                             lock (_rawFrames) _rawFrames.Add(raw);
+
+                            // P2-4 测试模式：灌指定字节数的「无终止符」应答（模拟对端卡死/非
+                            // OpenOCD 端口占用者），触发客户端应答封顶。
+                            if (_endlessReplyBytes > 0)
+                            {
+                                var chunk = new byte[64 * 1024];
+                                Array.Fill(chunk, (byte)'x');
+                                var remaining = _endlessReplyBytes;
+                                while (remaining > 0 && !_cts.IsCancellationRequested)
+                                {
+                                    var n = Math.Min(chunk.Length, remaining);
+                                    await stream.WriteAsync(chunk.AsMemory(0, n), _cts.Token).ConfigureAwait(false);
+                                    await stream.FlushAsync(_cts.Token).ConfigureAwait(false);
+                                    remaining -= n;
+                                }
+                                continue; // 不发终止符、不关连接——等客户端封顶后自己断开
+                            }
 
                             if (_respond)
                             {
@@ -167,6 +186,22 @@ public sealed class TclRpcClientTests
         Assert.Equal("output for mdw 0x20000000 4", response);
         Assert.Equal("mdw 0x20000000 4", Assert.Single(server.Commands));
         Assert.StartsWith("capture { ", Assert.Single(server.RawFrames));
+    }
+
+    [Fact]
+    public async Task ReplyWithoutTerminator_OverCap_ThrowsInvalidData()
+    {
+        // P2-4（audit-2026-11-01）：终止符迟迟不来时封顶——原实现 payload 无上限累积
+        // （理论 OOM 面）。超量应答 = 通道故障（脏标记），异常文案可诊断。
+        await using var server = new FakeTclServer(endlessReplyBytes: TclRpcClient.MaxReplyBytes + (1 << 20));
+        using var client = await ConnectAsync(server, commandTimeoutMs: 60_000);
+
+        var ex = await Assert.ThrowsAsync<InvalidDataException>(
+            () => client.CommandAsync("mdw 0x20000000 4"));
+        Assert.Contains("reply exceeded", ex.Message);
+
+        // 通道已被脏标记作废：后续调用直接拒绝（StaleChannelException）
+        await Assert.ThrowsAnyAsync<IOException>(() => client.CommandAsync("mdw 0x20000000 4"));
     }
 
     [Fact]

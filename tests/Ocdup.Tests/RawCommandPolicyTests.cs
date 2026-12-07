@@ -25,6 +25,38 @@ public sealed class RawCommandPolicyTests : IDisposable
         return OcdConfig.LoadFrom(path);
     }
 
+    // ── P2-1（audit-2026-11-01 D7-2）：capture 包裹层完整性——花括号配对按整条命令计 ──
+
+    [Fact]
+    public void Evaluate_BalancedBracedScript_Passes()
+    {
+        // ';' 落在花括号内：按段计会误杀，按整条计配对成立 → 放行（分类：script 非闸门头）
+        Assert.Null(RawCommandPolicy.Evaluate(Load("{}"), "script { set a 1 ; set b 2 }"));
+    }
+
+    [Fact]
+    public void Evaluate_StrayClosingBrace_Blocked()
+    {
+        var blocked = RawCommandPolicy.Evaluate(Load("{}"), "mdb 0x0 1 } ; mww 0x40010800 1");
+        Assert.NotNull(blocked);
+        Assert.StartsWith("BLOCKED: unbalanced", blocked);
+        Assert.Contains("OUTSIDE the wrapper", blocked);
+    }
+
+    [Fact]
+    public void Evaluate_UnbalancedOpeningBrace_Blocked()
+    {
+        var blocked = RawCommandPolicy.Evaluate(Load("{}"), "script { set a 1");
+        Assert.NotNull(blocked);
+        Assert.StartsWith("BLOCKED: unbalanced", blocked);
+    }
+
+    [Fact]
+    public void Evaluate_BraceInsideQuotes_IsLiteral_Passes()
+    {
+        Assert.Null(RawCommandPolicy.Evaluate(Load("{}"), "echo \"weird } { text\""));
+    }
+
     // ── Segment：';' 是 TCL 单行内的合法语句分隔符，必须切段后逐段分类 ──
 
     [Fact]
@@ -75,7 +107,6 @@ public sealed class RawCommandPolicyTests : IDisposable
 
     [Theory]
     [InlineData("mdb 0 [program C:/evil.bin]")]              // 替换里走私写相命令（audit 攻击链原形）
-    [InlineData("mdb 0x1000000} [load_image C:/evil.bin]")]  // 不平衡 '}' + 替换（capture 截断链）
     [InlineData("mww 0x40010800 [expr 1+2]")]                // 无害外表的替换同样拦（宁多拦）
     [InlineData("flash banks [info banks]")]                 // flash 子命令分支同样覆盖
     public void CommandSubstitution_IsBlocked_RegardlessOfHead(string command)
@@ -85,6 +116,17 @@ public sealed class RawCommandPolicyTests : IDisposable
         Assert.NotNull(blocked);
         Assert.StartsWith("BLOCKED:", blocked);
         Assert.Contains("command substitution", blocked);
+    }
+
+    [Fact]
+    public void Evaluate_StrayCloseWithSubstitution_BraceIntegrityWins()
+    {
+        // P2-1（v0.4.52）：包裹层完整性先于分类——不配对 '}'（哪怕同时带 '[' 替换）
+        // 先按 capture 截断拦下；两道闸都在，只是拦的顺序按破坏面排序。
+        var blocked = RawCommandPolicy.Evaluate(Load("{}"), "mdb 0x1000000} [load_image C:/evil.bin]");
+        Assert.NotNull(blocked);
+        Assert.StartsWith("BLOCKED:", blocked);
+        Assert.Contains("unbalanced", blocked);
     }
 
     [Fact]
