@@ -22,17 +22,8 @@ public static class WatchCli
     public static async Task<int> RunAsync(string[] args)
     {
         var options = WatchOptions.Parse(args);
-        if (options.Help)
-        {
-            Console.Write(HelpText);
-            return 0;
-        }
-        if (options.Errors.Count > 0)
-        {
-            foreach (var e in options.Errors) Console.Error.WriteLine("ERROR: " + e);
-            Console.Error.WriteLine("run 'ocdup watch --help' for usage.");
-            return ExitUsage;
-        }
+        if (CliPrelude.TryHandleHelpAndErrors(options.Help, options.Errors, HelpText, "watch", out var front))
+            return front; // Help=0 / 用法错=2（同 ExitUsage）
 
         var cfg = ConfigStore.Instance.Current;
 

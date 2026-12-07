@@ -85,3 +85,31 @@ internal sealed class ArgScanner(string commandName, string[] args, IReadOnlySet
         return false;
     }
 }
+
+/// <summary>
+/// CLI 前导四胞胎（round6 批 B9 收敛）：Help 打印退出 0 / Errors 逐行打印 + usage 提示退出 2。
+/// watch/rtt/burn/verify 的 RunAsync 曾各抄一份（watch 的 ExitUsage、rtt 的
+/// ExitCode(RttFailure.Usage)、burn/verify 的字面量 2——语义同为 2）。doctor 的
+/// ArgScanner 循环自带此逻辑、不走这里。
+/// </summary>
+internal static class CliPrelude
+{
+    public static bool TryHandleHelpAndErrors(bool help, IReadOnlyList<string> errors, string helpText, string commandName, out int exit)
+    {
+        if (help)
+        {
+            Console.Write(helpText);
+            exit = 0;
+            return true;
+        }
+        if (errors.Count > 0)
+        {
+            foreach (var e in errors) Console.Error.WriteLine("ERROR: " + e);
+            Console.Error.WriteLine($"run 'ocdup {commandName} --help' for usage.");
+            exit = 2;
+            return true;
+        }
+        exit = 0;
+        return false;
+    }
+}

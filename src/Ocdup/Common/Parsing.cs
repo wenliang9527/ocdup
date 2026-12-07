@@ -194,4 +194,23 @@ public static class Parsing
         }
         return false;
     }
+
+    /// <summary>
+    /// hex 地址参数不合法的统一文案（round6 批 B4 收敛：此前 11 处逐字手写、只有样例值不同）。
+    /// <paramref name="example"/> 由调用方按各工具的典型地址给——文案逐字对齐旧样，e2e 契约不漂移。
+    /// </summary>
+    internal static string HexAddressError(string name, string value, string example) =>
+        $"ERROR: {name} '{value}' is not a hex value. Use a hex string like '{example}'.";
+
+    /// <summary>hex 数值（非地址）参数不合法的统一文案（同上收敛：Use forms 变体两处，样例各异故参数化）。</summary>
+    internal static string HexWordError(string name, string value, string examples) =>
+        $"ERROR: {name} '{value}' is not a hex value. Use forms like {examples}.";
+
+    /// <summary>
+    /// 保守判断：OpenOCD 失败时会输出 Error:/failed 文本，命中就不当成功处理。
+    /// （批 B5 收敛：FlashTools.LooksLikeFailure / MemoryTools.LooksLikeError 两份同实现合一。）
+    /// </summary>
+    internal static bool LooksLikeFailure(string output) =>
+        output.Contains("Error:", StringComparison.OrdinalIgnoreCase) ||
+        output.Contains("failed", StringComparison.OrdinalIgnoreCase);
 }

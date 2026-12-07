@@ -96,7 +96,7 @@ public static class ExecTools
         else
         {
             if (!Parsing.TryParseHex(address, out var addr))
-                return $"ERROR: address '{address}' is not a hex value. Use a hex string like '0x08000100'.";
+                return Parsing.HexAddressError("address", address, "0x08000100");
             command = $"resume {Parsing.Hex(addr)}";
         }
 

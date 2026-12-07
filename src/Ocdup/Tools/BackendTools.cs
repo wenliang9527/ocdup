@@ -71,8 +71,7 @@ public static class BackendTools
         // 停机 = 改变后端状态：过 read_only 总闸（与 set_target 同一先例）
         if (cfg.ReadOnly)
             return "BLOCKED: 'disconnect' stops the OpenOCD backend, which read_only forbids. " +
-                   "To release the probe, set \"read_only\": false in ocd.json (top level or inside the permissions block), " +
-                   "or start ocdup with OCD_READONLY unset. See show_config.";
+                   "To release the probe, " + PermissionGate.ReadOnlyUnlockHint;
 
         // P0-3（v0.4.28）：halt 后断开会把 halted 的目标留给下一个探针使用者——停机前 best-effort
         // 查一次 targets，halted 就在结论里明说。探测必须在 StopAsync **之外**做（见

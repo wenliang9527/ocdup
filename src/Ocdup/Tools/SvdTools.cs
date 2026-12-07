@@ -106,26 +106,8 @@ public static class SvdTools
         CancellationToken ct = default)
     {
         var cfg = ConfigStore.Instance.Current;
-        var loaded = GetLoaded(cfg);
-        if (loaded.Problem is { } svdProblem)
-            return $"ERROR: {svdProblem}\n" +
-                   "Run load_svd(file=...) for the full diagnostic, or fix \"svd_path\" in ocd.json (see show_config).";
-        if (loaded.Device is not { } device)
-            return "ERROR: no SVD file is loaded. Call load_svd(file=\"vendor.svd\") first, or set \"svd_path\" in ocd.json " +
-                   "(show_config shows whether it is set).";
-
-        if (!TrySplit(name, out var peripheralName, out var registerName))
-            return $"ERROR: '{name}' is not a register name - use PERIPH.REGISTER, e.g. \"RCC.CR\" (load_svd lists what is available).";
-
-        var peripheral = SvdFile.FindPeripheral(device, peripheralName);
-        if (peripheral is null)
-            return $"ERROR: no peripheral named '{peripheralName}' in the loaded SVD. " +
-                   $"Did you mean: {string.Join(", ", SvdFile.SuggestPeripherals(device, peripheralName))}?";
-
-        var register = SvdFile.FindRegister(peripheral, registerName);
-        if (register is null)
-            return $"ERROR: peripheral '{peripheral.Name}' has no register '{registerName}'. " +
-                   $"Did you mean: {string.Join(", ", SvdFile.SuggestRegisters(peripheral, registerName))}?";
+        var (problem, peripheral, register) = ResolveRegister(cfg, name);
+        if (problem is { } readProblem) return readProblem;
 
         var address = SvdFile.AbsoluteAddress(peripheral, register);
         string output;
@@ -161,26 +143,8 @@ public static class SvdTools
         if (PermissionGate.CheckMemoryWrite(cfg, "write_peripheral_register") is { } blocked)
             return blocked;
 
-        var loaded = GetLoaded(cfg);
-        if (loaded.Problem is { } svdProblem)
-            return $"ERROR: {svdProblem}\n" +
-                   "Run load_svd(file=...) for the full diagnostic, or fix \"svd_path\" in ocd.json (see show_config).";
-        if (loaded.Device is not { } device)
-            return "ERROR: no SVD file is loaded. Call load_svd(file=\"vendor.svd\") first, or set \"svd_path\" in ocd.json " +
-                   "(show_config shows whether it is set).";
-
-        if (!TrySplit(name, out var peripheralName, out var registerName))
-            return $"ERROR: '{name}' is not a register name - use PERIPH.REGISTER, e.g. \"RCC.CR\" (load_svd lists what is available).";
-
-        var peripheral = SvdFile.FindPeripheral(device, peripheralName);
-        if (peripheral is null)
-            return $"ERROR: no peripheral named '{peripheralName}' in the loaded SVD. " +
-                   $"Did you mean: {string.Join(", ", SvdFile.SuggestPeripherals(device, peripheralName))}?";
-
-        var register = SvdFile.FindRegister(peripheral, registerName);
-        if (register is null)
-            return $"ERROR: peripheral '{peripheral.Name}' has no register '{registerName}'. " +
-                   $"Did you mean: {string.Join(", ", SvdFile.SuggestRegisters(peripheral, registerName))}?";
+        var (problem, peripheral, register) = ResolveRegister(cfg, name);
+        if (problem is { } writeProblem) return writeProblem;
 
         if (!SvdFile.IsWritable(register))
             return $"ERROR: {peripheral.Name}.{register.Name} is '{register.Access}' in the SVD - a write would be a no-op or a fault. " +
@@ -209,6 +173,36 @@ public static class SvdTools
     // ── 加载与解析辅助 ──
 
     internal readonly record struct LoadedSvd(SvdDevice? Device, string? Problem);
+
+    /// <summary>
+    /// 寄存器解析前导（round6 批 B3 收敛）：SVD 装载→名字切分→外设→寄存器，read/write 两工具
+    /// 曾各抄一份 ~20 行（改文案会只改一半）。Problem 非空 = 解析失败、可直接交付的文案。
+    /// </summary>
+    private static (string? Problem, SvdPeripheral Peripheral, SvdRegister Register) ResolveRegister(OcdConfig cfg, string name)
+    {
+        var loaded = GetLoaded(cfg);
+        if (loaded.Problem is { } svdProblem)
+            return ($"ERROR: {svdProblem}\n" +
+                    "Run load_svd(file=...) for the full diagnostic, or fix \"svd_path\" in ocd.json (see show_config).", null!, null!);
+        if (loaded.Device is not { } device)
+            return ("ERROR: no SVD file is loaded. Call load_svd(file=\"vendor.svd\") first, or set \"svd_path\" in ocd.json " +
+                    "(show_config shows whether it is set).", null!, null!);
+
+        if (!TrySplit(name, out var peripheralName, out var registerName))
+            return ($"ERROR: '{name}' is not a register name - use PERIPH.REGISTER, e.g. \"RCC.CR\" (load_svd lists what is available).", null!, null!);
+
+        var peripheral = SvdFile.FindPeripheral(device, peripheralName);
+        if (peripheral is null)
+            return ($"ERROR: no peripheral named '{peripheralName}' in the loaded SVD. " +
+                    $"Did you mean: {string.Join(", ", SvdFile.SuggestPeripherals(device, peripheralName))}?", null!, null!);
+
+        var register = SvdFile.FindRegister(peripheral, registerName);
+        if (register is null)
+            return ($"ERROR: peripheral '{peripheral.Name}' has no register '{registerName}'. " +
+                    $"Did you mean: {string.Join(", ", SvdFile.SuggestRegisters(peripheral, registerName))}?", peripheral, null!);
+
+        return (null, peripheral, register);
+    }
 
     /// <summary>
     /// 取当前可用的 SVD 设备（internal 供单测）。Problem 非空 = svd_path 配了但不可用

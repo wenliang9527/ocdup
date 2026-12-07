@@ -70,6 +70,30 @@ internal static class FlashProgress
         return null;
     }
 
+    /// <summary>
+    /// 进度泵 scope（round6 批 B2 收敛）：Start + pumpCts + pumpTask + try/finally（先停泵再收尾）
+    /// 三处逐字样板收进一处。work 在泵运行中执行、返回值原样透传——工具自身的 BackendException
+    /// 语义留在 work 里不动；泵是尽力而为的旁路，泵侧任何失败都不影响主操作结论（与原样板
+    /// 的 finally 语义逐字一致）。
+    /// </summary>
+    public static async Task<T> RunWithPumpAsync<T>(
+        BackendSession session, McpServer? server, JsonObject? meta, Func<Task<T>> work)
+    {
+        var pump = Start(session, server, meta);
+        using var pumpCts = new CancellationTokenSource();
+        var pumpTask = pump?.RunAsync(pumpCts.Token) ?? Task.CompletedTask;
+        try
+        {
+            return await work().ConfigureAwait(false);
+        }
+        finally
+        {
+            // 进度是尽力而为的旁路：先停泵再收尾，绝不影响主操作的结论。
+            pumpCts.Cancel();
+            try { await pumpTask.ConfigureAwait(false); } catch { /* 泵的收尾 */ }
+        }
+    }
+
     /// <summary>进度消息截断（纯函数，可单测）：openocd 日志行可能很长，notification 里只带前 200 字符。</summary>
     public static string TruncateForProgress(string line) =>
         line.Length <= MaxMessageChars ? line : line[..MaxMessageChars] + "...";

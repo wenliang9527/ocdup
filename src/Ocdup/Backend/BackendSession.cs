@@ -227,21 +227,21 @@ public sealed class BackendSession
         {
             if (!startIfNeeded)
             {
-                var nothing = $"ERROR: nothing is listening on {cfg.Host}:{cfg.Port}. Call connect to start the backend, or fix the port in ocd.json. See show_config.";
-                _traffic.Record("backend", "SYS", nothing, $"{cfg.Host}:{cfg.Port}");
+                var nothing = $"ERROR: nothing is listening on {Endpoint(cfg)}. Call connect to start the backend, or fix the port in ocd.json. See show_config.";
+                _traffic.Record("backend", "SYS", nothing, Endpoint(cfg));
                 throw new BackendException(nothing);
             }
 
             var outcome = await _launcher.EnsureStartedAsync(cfg, ct).ConfigureAwait(false);
-            _traffic.Record("backend", "SYS", outcome.Message, $"{cfg.Host}:{cfg.Port}");
+            _traffic.Record("backend", "SYS", outcome.Message, Endpoint(cfg));
             if (!outcome.Ok)
                 throw new BackendException(outcome.Message);
             LastBackendNote = outcome.Message;
         }
         else
         {
-            LastBackendNote = $"using the OpenOCD listener already present on {cfg.Host}:{cfg.Port}";
-            _traffic.Record("backend", "SYS", LastBackendNote, $"{cfg.Host}:{cfg.Port}");
+            LastBackendNote = $"using the OpenOCD listener already present on {Endpoint(cfg)}";
+            _traffic.Record("backend", "SYS", LastBackendNote, Endpoint(cfg));
         }
 
         TclRpcClient connected;
@@ -258,14 +258,14 @@ public sealed class BackendSession
         catch (Exception ex)
         {
             var message =
-                $"ERROR: cannot open the OpenOCD TCL-RPC channel on {cfg.Host}:{cfg.Port}: {ex.Message}. " +
+                $"ERROR: cannot open the OpenOCD TCL-RPC channel on {Endpoint(cfg)}: {ex.Message}. " +
                 "Check the probe wiring and interface_cfg/target_cfg in ocd.json, then retry or call connect.";
             // 端口曾被探测到、随即又拒绝连接 → openocd 大概率起来后死了（探针/DP 初始化失败）。
             // 把自拉后端的近期输出带出来，别让模型只看到一句 refused 无从下手。
             var recent = _launcher.RecentOutput(OpenOcdLauncher.MaxBufferLines);
             if (recent.Length > 0)
                 message += "\n--- recent openocd output ---\n" + recent;
-            _traffic.Record("backend", "SYS", message, $"{cfg.Host}:{cfg.Port}");
+            _traffic.Record("backend", "SYS", message, Endpoint(cfg));
             throw new BackendException(message, ex);
         }
 
@@ -363,8 +363,8 @@ public sealed class BackendSession
 
             var message = StopReport(wasUp,
                 await OpenOcdLauncher.ProbePortAsync(cfg.Host, cfg.Port, 300, ct).ConfigureAwait(false),
-                $"{cfg.Host}:{cfg.Port}", haltedNote);
-            _traffic.Record("backend", "SYS", message, $"{cfg.Host}:{cfg.Port}");
+                Endpoint(cfg), haltedNote);
+            _traffic.Record("backend", "SYS", message, Endpoint(cfg));
             return message;
         }
         finally

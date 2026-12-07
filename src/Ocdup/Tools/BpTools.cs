@@ -60,7 +60,7 @@ public static class BpTools
             return blocked;
 
         if (!Parsing.TryParseHex(address, out var addr))
-            return $"ERROR: address '{address}' is not a hex value. Use a hex string like '0x08000100'.";
+            return Parsing.HexAddressError("address", address, "0x08000100");
         if (length is < 1 or > MaxLengthBytes)
             return $"ERROR: length must be between 1 and {MaxLengthBytes} bytes.";
 
@@ -87,7 +87,7 @@ public static class BpTools
                 "all breakpoints removed").ConfigureAwait(false);
 
         if (!Parsing.TryParseHex(address, out var addr))
-            return $"ERROR: address '{address}' is not a hex value. Use a hex string like '0x08000100'.";
+            return Parsing.HexAddressError("address", address, "0x08000100");
 
         return await RunAsync(cfg, RemoveBreakpointCommand(Parsing.Hex(addr)), ct, op: OpNames.RemoveBreakpoint,
             $"breakpoint removed @ {Parsing.Hex(addr)}").ConfigureAwait(false);
@@ -124,7 +124,7 @@ public static class BpTools
             return blocked;
 
         if (!Parsing.TryParseHex(address, out var addr))
-            return $"ERROR: address '{address}' is not a hex value. Use a hex string like '0x20000000'.";
+            return Parsing.HexAddressError("address", address, "0x20000000");
         if (length is < 1 or > MaxLengthBytes)
             return $"ERROR: length must be between 1 and {MaxLengthBytes} bytes.";
         if (NormalizeAccess(access) is not { } normalizedAccess)
@@ -134,7 +134,7 @@ public static class BpTools
         if (!string.IsNullOrWhiteSpace(value))
         {
             if (!Parsing.TryParseHex(value, out var parsed))
-                return $"ERROR: value '{value}' is not a hex value. Use forms like '0x2A' or '2A'.";
+                return Parsing.HexWordError("value", value, "'0x2A' or '2A'");
             matchValue = parsed;
         }
 
@@ -162,7 +162,7 @@ public static class BpTools
             return await RemoveAllWatchpointsAsync(cfg, ct).ConfigureAwait(false);
 
         if (!Parsing.TryParseHex(address, out var addr))
-            return $"ERROR: address '{address}' is not a hex value. Use a hex string like '0x20000000'.";
+            return Parsing.HexAddressError("address", address, "0x20000000");
 
         return await RunAsync(cfg, RemoveWatchpointCommand(Parsing.Hex(addr)), ct, op: OpNames.RemoveWatchpoint,
             $"watchpoint removed @ {Parsing.Hex(addr)}").ConfigureAwait(false);

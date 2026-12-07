@@ -30,17 +30,8 @@ public static class RttCli
     public static async Task<int> RunAsync(string[] args)
     {
         var options = RttOptions.Parse(args);
-        if (options.Help)
-        {
-            Console.Write(HelpText);
-            return ExitCode(RttFailure.None);
-        }
-        if (options.Errors.Count > 0)
-        {
-            foreach (var e in options.Errors) Console.Error.WriteLine("ERROR: " + e);
-            Console.Error.WriteLine("run 'ocdup rtt --help' for usage.");
-            return ExitCode(RttFailure.Usage);
-        }
+        if (CliPrelude.TryHandleHelpAndErrors(options.Help, options.Errors, HelpText, "rtt", out var front))
+            return front; // Help=0 / 用法错=2（同 ExitCode(RttFailure.Usage)）
 
         var cfg = ConfigStore.Instance.Current;
 

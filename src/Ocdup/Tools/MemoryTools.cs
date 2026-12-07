@@ -32,7 +32,7 @@ public static class MemoryTools
         var cfg = ConfigStore.Instance.Current;
 
         if (!Parsing.TryParseHex(address, out var start))
-            return $"ERROR: address '{address}' is not a hex value. Use a hex string like '0x20000000'.";
+            return Parsing.HexAddressError("address", address, "0x20000000");
         if (count <= 0)
             return "ERROR: count must be a positive integer.";
         if (width is not (8 or 16 or 32))
@@ -72,20 +72,8 @@ public static class MemoryTools
                     if (Parsing.TryParseMemoryOutput(byteOutput, 8, bytesToRead, out var byteValues) &&
                         AssembleLittleEndian(byteValues, count, width) is { } assembled)
                     {
-                        var sj = new StringBuilder(count * 14 + 160);
-                        sj.Append("{\"address\":\"").Append(Parsing.Hex(start))
-                          .Append("\",\"width\":").Append(width)
-                          .Append(",\"count\":").Append(count)
-                          .Append(",\"bytes\":").Append(totalBytes)
-                          .Append(",\"fallback\":\"byte reads (the wide read failed)\"")
-                          .Append(",\"values\":[");
-                        for (var i = 0; i < assembled.Length; i++)
-                        {
-                            if (i > 0) sj.Append(',');
-                            sj.Append('"').Append(Parsing.HexValue(assembled[i], width)).Append('"');
-                        }
-                        sj.Append("]}");
-                        return sj.ToString();
+                        return JsonReadReport(start, width, count, totalBytes, assembled,
+                            "byte reads (the wide read failed)");
                     }
                     // 降级读到了但解析不成 → 交回原失败输出，由下方常规路径如实报错
                 }
@@ -95,19 +83,7 @@ public static class MemoryTools
             {
                 if (!Parsing.TryParseMemoryOutput(output, width, count, out var values))
                     return $"ERROR: could not parse the backend output as {count} x {width}-bit values. Raw output:\n{output}";
-                var sb = new StringBuilder(count * 14 + 96);
-                sb.Append("{\"address\":\"").Append(Parsing.Hex(start))
-                  .Append("\",\"width\":").Append(width)
-                  .Append(",\"count\":").Append(count)
-                  .Append(",\"bytes\":").Append(totalBytes)
-                  .Append(",\"values\":[");
-                for (var i = 0; i < values.Length; i++)
-                {
-                    if (i > 0) sb.Append(',');
-                    sb.Append('"').Append(Parsing.HexValue(values[i], width)).Append('"');
-                }
-                sb.Append("]}");
-                return sb.ToString();
+                return JsonReadReport(start, width, count, totalBytes, values, fallback: null);
             }
 
             return $"read {count} x {width}-bit from {Parsing.Hex(start)} ({totalBytes} bytes):\n" + output;
@@ -140,7 +116,7 @@ public static class MemoryTools
             return blocked;
 
         if (!Parsing.TryParseHex(address, out var start))
-            return $"ERROR: address '{address}' is not a hex value. Use a hex string like '0x40010800'.";
+            return Parsing.HexAddressError("address", address, "0x40010800");
         if (values is null || values.Length == 0)
             return "ERROR: values must contain at least one hex value.";
         if (values.Length > 256)
@@ -152,7 +128,7 @@ public static class MemoryTools
         for (var i = 0; i < values.Length; i++)
         {
             if (!Parsing.TryParseHex(values[i], out var v))
-                return $"ERROR: values[{i}] '{values[i]}' is not a hex value. Use forms like '0x1F' or '1F'.";
+                return Parsing.HexWordError($"values[{i}]", values[i], "'0x1F' or '1F'");
             parsed[i] = v;
         }
 
@@ -287,25 +263,19 @@ public static class MemoryTools
         }
 
         var command = $"dump_image {Tcl.Quote(resolved)} {Parsing.Hex(start)} {length}";
-        string output;
 
         // P1-4：进度泵——大 dump 期间把 openocd 增量日志行以 progress notification 推回（带 token 才发）。
-        var progressPump = FlashProgress.Start(BackendSession.Instance, context?.Server, context?.Params?.Meta);
-        using var pumpCts = new CancellationTokenSource();
-        var pumpTask = progressPump?.RunAsync(pumpCts.Token) ?? Task.CompletedTask;
-        try
+        var output = await FlashProgress.RunWithPumpAsync(BackendSession.Instance, context?.Server, context?.Params?.Meta, async () =>
         {
-            output = (await BackendSession.Instance.ExecuteAsync(cfg, command, startIfNeeded: true, ct, op: OpNames.DumpMemory)).Trim();
-        }
-        catch (BackendException ex)
-        {
-            return ex.Message;
-        }
-        finally
-        {
-            pumpCts.Cancel();
-            try { await pumpTask.ConfigureAwait(false); } catch { /* 泵的收尾 */ }
-        }
+            try
+            {
+                return (await BackendSession.Instance.ExecuteAsync(cfg, command, startIfNeeded: true, ct, op: OpNames.DumpMemory)).Trim();
+            }
+            catch (BackendException ex)
+            {
+                return ex.Message;
+            }
+        }).ConfigureAwait(false);
 
         if (!File.Exists(resolved))
             return $"ERROR: the backend produced no file at '{resolved}'. " +
@@ -339,14 +309,33 @@ public static class MemoryTools
 
         var report = FormatDumpReport(start, length, resolved, actual, sha16, preview);
         // A-10：机器可读结论（dump 的 PARTIAL = 后端输出带错，文件已落但内容存疑）
-        return LooksLikeError(output)
+        return Parsing.LooksLikeFailure(output)
             ? ResultTag.Append(report + "\nNOTE: the backend output contains errors - double-check the dumped file. Output: " + output, "dump", "PARTIAL")
             : ResultTag.Append(report + "\nbackend: " + (output.Length == 0 ? "(no output)" : output), "dump", "OK");
     }
 
-    private static bool LooksLikeError(string output) =>
-        output.Contains("Error:", StringComparison.OrdinalIgnoreCase) ||
-        output.Contains("failed", StringComparison.OrdinalIgnoreCase);
+    /// <summary>
+    /// read_memory 的 JSON 形态（批 B6 收敛：正常路径与字节降级路径两段近同构造合一，唯一差异
+    /// 是降级路径多一个 fallback 字段）。v0.4.39 e2e 钉死了降级形态、字段顺序不得漂移。
+    /// </summary>
+    private static string JsonReadReport(long start, int width, int count, long totalBytes, long[] values, string? fallback)
+    {
+        var sb = new StringBuilder(count * 14 + 96 + (fallback?.Length ?? 0));
+        sb.Append("{\"address\":\"").Append(Parsing.Hex(start))
+          .Append("\",\"width\":").Append(width)
+          .Append(",\"count\":").Append(count)
+          .Append(",\"bytes\":").Append(totalBytes);
+        if (fallback is not null)
+            sb.Append(",\"fallback\":\"").Append(fallback).Append('"');
+        sb.Append(",\"values\":[");
+        for (var i = 0; i < values.Length; i++)
+        {
+            if (i > 0) sb.Append(',');
+            sb.Append('"').Append(Parsing.HexValue(values[i], width)).Append('"');
+        }
+        sb.Append("]}");
+        return sb.ToString();
+    }
 
     /// <summary>dump 结果的文本报告(纯函数,便于单测):路径/字节数/大小不符提示/sha 前缀/前 64 字节 hex 字。</summary>
     public static string FormatDumpReport(long startAddr, long requestedLength, string resolvedPath, long actualBytes, string sha16, byte[] preview)

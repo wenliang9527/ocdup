@@ -93,21 +93,12 @@ public static class FlashTools
         // P1-4：进度泵——调用方带 progressToken 且是自拉后端时，把 openocd 增量日志行
         // （擦扇区 / wrote 行）以 progress notification 推回；不带就零开销。
         // 编排本体在 FlashWriteCoreAsync（v0.4.20 起与 ocdup burn CLI 共用）。
-        var progressPump = FlashProgress.Start(BackendSession.Instance, context?.Server, context?.Params?.Meta);
-        using var pumpCts = new CancellationTokenSource();
-        var pumpTask = progressPump?.RunAsync(pumpCts.Token) ?? Task.CompletedTask;
-        try
+        return await FlashProgress.RunWithPumpAsync(BackendSession.Instance, context?.Server, context?.Params?.Meta, async () =>
         {
             var outcome = await FlashWriteCoreAsync(ConfigStore.Instance.Current, file, address, verify, reset, halt, ct).ConfigureAwait(false);
             // A-10：机器可读结论只加在 MCP 侧（CLI 用退出码族）；早退的 ERROR/BLOCKED 不加。
             return outcome.Ok ? ResultTag.Append(outcome.Report, "flash-write", VerdictTag(outcome.Verdict)) : outcome.Report;
-        }
-        finally
-        {
-            // 进度是尽力而为的旁路：先停泵再收尾，绝不影响主操作的结论。
-            pumpCts.Cancel();
-            try { await pumpTask.ConfigureAwait(false); } catch { /* 泵的收尾 */ }
-        }
+        }).ConfigureAwait(false);
     }
 
     /// <summary>flash_write 结论 → OCDUP-RESULT 词表（纯函数，可单测）。</summary>
@@ -168,7 +159,7 @@ public static class FlashTools
         {
             if (!Parsing.TryParseHex(address, out var parsed))
                 return new CoreOutcome(false, CoreFailure.Usage,
-                    $"ERROR: address '{address}' is not a hex value. Use a hex string like '0x08000000'.", default);
+                    Parsing.HexAddressError("address", address, "0x08000000"), default);
             loadAddress = parsed;
         }
         else if (resolved.EndsWith(".bin", StringComparison.OrdinalIgnoreCase))
@@ -357,7 +348,7 @@ public static class FlashTools
         {
             if (!Parsing.TryParseHex(address, out var parsed))
                 return new VerifyOutcome(false, CoreFailure.Usage,
-                    $"ERROR: address '{address}' is not a hex value. Use a hex string like '0x08000000'.", false);
+                    Parsing.HexAddressError("address", address, "0x08000000"), false);
             loadAddress = parsed;
         }
         else if (resolved.EndsWith(".bin", StringComparison.OrdinalIgnoreCase))
@@ -405,9 +396,9 @@ public static class FlashTools
     public static string? InterpretVerifyOutput(string output)
     {
         if (output.Length == 0) return "the backend produced no output";
-        if (output.Contains("verified", StringComparison.OrdinalIgnoreCase) && !LooksLikeFailure(output))
+        if (output.Contains("verified", StringComparison.OrdinalIgnoreCase) && !Parsing.LooksLikeFailure(output))
             return null;
-        return LooksLikeFailure(output) ? "the backend reported an error" : "no 'verified N bytes' confirmation in the output";
+        return Parsing.LooksLikeFailure(output) ? "the backend reported an error" : "no 'verified N bytes' confirmation in the output";
     }
 
     /// <summary>
@@ -501,24 +492,19 @@ public static class FlashTools
         }
         var command = $"flash erase_sector {bank} {first} {lastText}";
 
-        var progressPump = FlashProgress.Start(BackendSession.Instance, context?.Server, context?.Params?.Meta);
-        using var pumpCts = new CancellationTokenSource();
-        var pumpTask = progressPump?.RunAsync(pumpCts.Token) ?? Task.CompletedTask;
-        try
+        return await FlashProgress.RunWithPumpAsync(BackendSession.Instance, context?.Server, context?.Params?.Meta, async () =>
         {
-            var output = (await BackendSession.Instance.ExecuteAsync(cfg, command, startIfNeeded: true, ct, op: OpNames.FlashEraseSector)).Trim();
-            return $"erase issued: bank {bank}, sectors {first}..{lastText}.\n" +
-                   (output.Length == 0 ? "(no output - check flash_info / verify_image afterwards)" : output);
-        }
-        catch (BackendException ex)
-        {
-            return ex.Message;
-        }
-        finally
-        {
-            pumpCts.Cancel();
-            try { await pumpTask.ConfigureAwait(false); } catch { /* 泵的收尾 */ }
-        }
+            try
+            {
+                var output = (await BackendSession.Instance.ExecuteAsync(cfg, command, startIfNeeded: true, ct, op: OpNames.FlashEraseSector)).Trim();
+                return $"erase issued: bank {bank}, sectors {first}..{lastText}.\n" +
+                       (output.Length == 0 ? "(no output - check flash_info / verify_image afterwards)" : output);
+            }
+            catch (BackendException ex)
+            {
+                return ex.Message;
+            }
+        }).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -552,11 +538,6 @@ public static class FlashTools
         return max < 0 ? null : max + 1;
     }
 
-    /// <summary>保守判断：OpenOCD 失败时会输出 Error:/failed 文本，命中就不做后续动作。</summary>
-    private static bool LooksLikeFailure(string output) =>
-        output.Contains("Error:", StringComparison.OrdinalIgnoreCase) ||
-        output.Contains("failed", StringComparison.OrdinalIgnoreCase);
-
     /// <summary>flash_write 的结论分类（P0-2，纯函数可单测）：verify 读回是唯一判据；
     /// program 输出的错误文本降级为辅助信息，用来区分两种失败形态——
     /// WriteFailed（写步骤已报错，固件很可能没写入/只写入一部分）与
@@ -569,7 +550,7 @@ public static class FlashTools
         !verifyEnabled ? FlashWriteVerdict.Unverified
         : crcProblem is not null ? FlashWriteVerdict.ProgrammedVerifyInconclusive
         : verifyProblem is null ? FlashWriteVerdict.ProgrammedVerified
-        : LooksLikeFailure(programOutput) ? FlashWriteVerdict.WriteFailed
+        : Parsing.LooksLikeFailure(programOutput) ? FlashWriteVerdict.WriteFailed
         : FlashWriteVerdict.ProgrammedButVerifyFailed;
 
     /// <summary>reset run 门控（纯函数，可单测）：读回校验通过才放行；verify=false 时
@@ -578,7 +559,7 @@ public static class FlashTools
         verdict switch
         {
             FlashWriteVerdict.ProgrammedVerified => true,
-            FlashWriteVerdict.Unverified => !LooksLikeFailure(programOutput),
+            FlashWriteVerdict.Unverified => !Parsing.LooksLikeFailure(programOutput),
             _ => false,
         };
 

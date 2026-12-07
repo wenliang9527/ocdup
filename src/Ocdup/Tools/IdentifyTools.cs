@@ -32,7 +32,7 @@ public static class IdentifyTools
         var cfg = ConfigStore.Instance.Current;
 
         if (!Parsing.TryParseHex(dbgmcuAddress, out _))
-            return $"ERROR: dbgmcu_address '{dbgmcuAddress}' is not a hex value. Use a hex string like '0xE0042000'.";
+            return Parsing.HexAddressError("dbgmcu_address", dbgmcuAddress, "0xE0042000");
 
         return await TryIdentifyAsync(cfg, dbgmcuAddress, ct).ConfigureAwait(false)
             ?? "chip identity: unavailable - the target did not answer the reads " +

@@ -19,17 +19,8 @@ public static class BurnCli
     public static async Task<int> RunAsync(string[] args)
     {
         var options = BurnOptions.Parse(args);
-        if (options.Help)
-        {
-            Console.Write(HelpText);
-            return 0;
-        }
-        if (options.Errors.Count > 0)
-        {
-            foreach (var e in options.Errors) Console.Error.WriteLine("ERROR: " + e);
-            Console.Error.WriteLine("run 'ocdup burn --help' for usage.");
-            return 2;
-        }
+        if (CliPrelude.TryHandleHelpAndErrors(options.Help, options.Errors, HelpText, "burn", out var front))
+            return front; // Help=0 / 用法错=2
 
         var cfg = ConfigStore.Instance.Current;
 

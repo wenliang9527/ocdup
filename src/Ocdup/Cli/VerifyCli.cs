@@ -16,17 +16,8 @@ public static class VerifyCli
     public static async Task<int> RunAsync(string[] args)
     {
         var options = VerifyOptions.Parse(args);
-        if (options.Help)
-        {
-            Console.Write(HelpText);
-            return 0;
-        }
-        if (options.Errors.Count > 0)
-        {
-            foreach (var e in options.Errors) Console.Error.WriteLine("ERROR: " + e);
-            Console.Error.WriteLine("run 'ocdup verify --help' for usage.");
-            return 2;
-        }
+        if (CliPrelude.TryHandleHelpAndErrors(options.Help, options.Errors, HelpText, "verify", out var front))
+            return front; // Help=0 / 用法错=2
 
         var cfg = ConfigStore.Instance.Current;
         var outcome = await FlashTools.VerifyCoreAsync(cfg, options.File, options.Address, CancellationToken.None)

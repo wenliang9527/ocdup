@@ -9,6 +9,15 @@ namespace Ocdup.Config;
 /// </summary>
 public static class PermissionGate
 {
+    /// <summary>
+    /// read_only 解除指引（批 B7 收敛）：绕开 CheckAnyWrite 手写整段 BLOCKED 的特殊闸
+    /// （disconnect / set_target——后端生命周期不进 allow_exec 的 P0-3 定案）也必须从这里取尾句，
+    /// 此前各抄一份、改文案会只改一半。
+    /// </summary>
+    internal const string ReadOnlyUnlockHint =
+        "set \"read_only\": false in ocd.json (top level or inside the permissions block), " +
+        "or start ocdup with OCD_READONLY unset. See show_config.";
+
     /// <summary>总闸：read_only 拦住所有会写目标的操作。</summary>
     public static string? CheckAnyWrite(OcdConfig cfg, string op) =>
         cfg.ReadOnly

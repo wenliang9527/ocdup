@@ -37,8 +37,7 @@ public static class TargetTools
         // 切换 = 重启自拉后端，属于改变后端状态的操作：过 read_only 总闸。
         if (cfg.ReadOnly)
             return "BLOCKED: 'set_target' restarts the OpenOCD backend, which read_only forbids. " +
-                   "To switch targets, set \"read_only\": false in ocd.json (top level or inside the permissions block), " +
-                   "or start ocdup with OCD_READONLY unset. See show_config.";
+                   "To switch targets, " + PermissionGate.ReadOnlyUnlockHint;
 
         ConfigStore.Instance.ApplyTargetSwitch(presetCfg);
 
