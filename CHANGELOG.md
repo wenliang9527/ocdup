@@ -6,6 +6,17 @@ README 的「项目状态」只保留里程碑与最近三版摘要，**每批�
 
 格式说明：新批在最上；每批标题带版本与落地日期（早期条目日期缺考的不标注）。
 
+## v0.4.53（2026-12-07）P2-8 销项批（audit-2026-11-01 最后一件真账）+ 池参议复核 revise 收口
+
+- **RttCli.RunCoreAsync（146 行）拆编排器 + 5 阶段助手**：SetupControlBlock / StartAndConfirmControlBlock（游标基线 + 扫描三出口 NotFound/Ctrl+C/超时语义逐字保留）/ PrintChannels / StartServer / ConnectDataPort / Stream；stderr 文案、退出码家族、ConfigureAwait 全保留，纯函数面未动。
+- **WatchCli.RunAsync（130 行）拆三件**：`ResolveWatchableSymbols`（internal 纯函数，TextWriter 注入可测）、`WriteBanner`、`SampleLoopAsync`（返回 (Samples, BackendLost, Cancelled)）。
+- **复核抓到拆分引入的真回归 P1-1（必修）**：Ctrl+C 时 OCE 从 SampleLoopAsync 穿出 → 调用方元组赋值整体不完成 → `done` 行恒打 `done: 0`（复核双版本同夹具对照实证：23 拍后取消，旧版 done: 23 / 首版 done: 0；e2e 只钉 --count 路径，Ctrl+C 收尾是自动化盲区）。修 = 循环内捕 OCE、累计值随元组带回，RunAsync 依 Cancelled 打 halt 提示；回归钉 1 件（假通道第 3 拍后取消，断言累计 3 不丢）。
+- **随修 P3-1**：ConnectDataPortAsync 异常路径释放自建 TcpClient（拆分前由 RunCoreAsync 作用域 `using` 栈展开兜底，拆分后所有权成功返回才移交——`catch { Dispose; throw; }`）；**P3-2** 注释随修同步校准。
+- **.gitignore 回补 `%SystemDrive%/`、`.agent-bus/`**（v0.4.51 P2-19 收尾勘误：删防御规则时产生机制仍在，目录实测重生；%SystemDrive% 图标缓存垃圾 964KB 已删）。提交纪律维持显式点名文件。
+- 复核检单入库：[docs/review-t0453-P2-8-split.md](review-t0453-P2-8-split.md)（池参议 dsh-d0ed，L1 省审——逐行机械比对 + HEAD 独立 worktree 双构建同夹具行为对照；verdict revise → 修毕复跑门禁）。
+- 测试 507→**511**（ResolveWatchable 3 件 + Ctrl+C 回归 1 件）。
+- 门禁：build 0 警告（warnaserror）/ 511 / e2e 55 段 exit 0 / 面板 4 套件 ALL PASS / 预算 15,799 ≤ 25,500。
+
 ## v0.4.52（2026-12-07）清账批（audit-2026-11-01 历史遗留：P2-1/P2-4/P2-3）
 
 - **P2-1 capture 包裹层完整性**：run_command 先按**整条命令**做花括号配对校验（`BracesBalanced`，引号内花括号按字面量、`\` 转义支持）——不配对 `}` 会提前闭合 `capture { … }` 包裹层使其后文本在包裹层外执行（分类所见 ≠ TCL 所执行），不配对 `{` 吞掉包裹层收尾致应答错位；双向都 BLOCKED 带指引。按整条计而非按段计——`;` 可能落在花括号内，按段计会误杀 `script { a ; b }`。`$var` 维持 P3 残留原判（利用它需先在同会话布置变量，raw 通道有 allow_raw_command 授权闸）。
