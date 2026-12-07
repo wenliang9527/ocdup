@@ -97,10 +97,12 @@ public sealed class BackendSession
         }
         catch (Exception ex) when (ex is IOException or SocketException or ObjectDisposedException or TimeoutException)
         {
-            // 连接已坏，下次调用重新建立。v0.4.31 定向失效：只丢真正失败的那条连接——
-            // 此前无条件 Invalidate 会把「失败与清理之间」别的调用刚 Acquire 的新连接一起杀掉
-            //（B 得到伪 ObjectDisposedException，写类 op 还会误报「命令可能已生效」）。
-            if (used.Client is not null) InvalidateClient(used.Client); else Invalidate();
+            // 连接已坏，下次调用重新建立。定向失效统一由 ExecuteOnceAsync 的 catch 负责：
+            // 异常能穿出到这里，失败的那条连接必已定向作废。此前这行 catch 侧失效是死分支
+            // —— used 恒为 default（赋值只在成功返回后发生），其 else Invalidate() 反而会把
+            // 「失败与清理之间」别的调用刚 Acquire 的新连接一起杀掉（B 得到伪
+            // ObjectDisposedException，写类 op 还会误报「命令可能已生效」），正是 v0.4.31
+            // 要防的竞态原样回归，已删（2026-12-07 复核）。
             _traffic.Record(op, "err", $"control channel failed: {ex.Message}", Endpoint(cfg));
 
             if (!IsReplaySafe(op))
@@ -130,7 +132,8 @@ public sealed class BackendSession
             catch (Exception retry) when (retry is IOException or SocketException or ObjectDisposedException
                 or TimeoutException or BackendException)
             {
-                if (used.Client is not null) InvalidateClient(used.Client); else Invalidate();
+                // 同上：失效已由 ExecuteOnceAsync 的 catch 负责，此处不再重复（原 else
+                // Invalidate() 会误杀并发新连接，已删）。
                 throw new BackendException(
                     $"ERROR: the control channel failed while running '{command}', and the read-only replay " +
                     $"after reconnect failed too: {retry.Message} (original failure: {ex.Message}). " +
@@ -423,10 +426,11 @@ public sealed class BackendSession
             if (!ShouldProbe(connected, idle)) return;
 
             if (!await _channelGate.WaitAsync(0).ConfigureAwait(false)) return; // 业务命令在跑：让路
-            var client = Volatile.Read(ref _client);
-            if (client is null) return;
+            TclRpcClient? client = null;
             try
             {
+                client = Volatile.Read(ref _client);
+                if (client is null) return; // 拿闸后连接才被并发作废：这里 return 必须经 finally 归还许可，否则闸泄漏、全后端挂死
                 var (stillConnected, stillIdle) = ChannelState;
                 if (!ShouldProbe(stillConnected, stillIdle)) return;
 
@@ -435,7 +439,7 @@ public sealed class BackendSession
             }
             catch (Exception ex) when (ex is IOException or SocketException or ObjectDisposedException or TimeoutException)
             {
-                InvalidateClient(client); // 定向失效：只丢探测失败的那条，不碰别的调用新建的连接
+                InvalidateClient(client!); // 定向失效：只丢探测失败的那条，不碰别的调用新建的连接（异常只能出自 CommandAsync，client 必已赋值）
                 _traffic.Record("backend", "SYS",
                     $"heartbeat lost ({ex.Message}) - the backend appears gone; the next call will reconnect automatically.",
                     Endpoint(ConfigStore.Instance.Current));
