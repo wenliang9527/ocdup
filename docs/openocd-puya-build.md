@@ -28,7 +28,7 @@ rev_id==0x6000 识别 Puya 家族(PY32 无标准 DBGMCU DEV_ID 编码)。
   mingw-w64-x86_64-gcc mingw-w64-x86_64-libusb mingw-w64-x86_64-hidapi`。
 - pacman 镜像:`etc/pacman.d/mirrorlist.*` 指向 TUNA;离线装时先把
   `mingw64.db`/`msys.db` 用 curl 放进 `var/lib/pacman/sync/`,再
-  `pacman -Sp --needed <包...>` 生成 URL 清单逐个下载,最后 `pacan -U *.zst`。
+  `pacman -Sp --needed <包...>` 生成 URL 清单逐个下载,最后 `pacman -U *.zst`。
   该一次性构建环境里 `SigLevel = Never`(省 PGP 初始化)。
 
 ## 三、⚠️ jimtcl 必须换 master(本次最大坑)

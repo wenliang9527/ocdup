@@ -1,4 +1,5 @@
 using Ocdup.Cli;
+using Ocdup.Config;
 
 namespace Ocdup.Tests;
 
@@ -98,6 +99,51 @@ public sealed class DoctorCliTests
         finally
         {
             Console.SetError(previousErr);
+        }
+    }
+
+    // ── v0.4.43（E3）：--init 生成内容契约（RunInit 本体是系统调用，按分工交实机验收）──
+
+    [Fact]
+    public void BuildInitJson_PinsMinimalSafeContract()
+    {
+        var json = DoctorCli.BuildInitJson();
+
+        // 安全默认不落盘：权限块整块缺席（运行时默认即文档宣称的安全默认；
+        // ocd.json.example 曾把 allow_raw_command 写成 true——落盘即制造漂移面）。
+        // 断言按 JSON 键形态（带引号）匹配，避免命中注释里的普通词汇
+        Assert.DoesNotContain("\"permissions\"", json);
+        Assert.DoesNotContain("\"allow_", json);
+        Assert.DoesNotContain("\"read_only\"", json);
+        // 自动认探针 + chip_id_map 留空待回填（首次 connect 后按 identify 输出加一行）
+        Assert.Contains("\"interface_cfg\": \"auto\"", json);
+        Assert.Contains("\"chip_id_map\": {}", json);
+        // target_cfg 必须手改：EDIT-ME 占位，不假装可用
+        Assert.Contains("EDIT-ME", json);
+        // 自描述注释键（对齐 ocd.json.example 的 "//" 风格）
+        Assert.Contains("\"//target_cfg\"", json);
+        Assert.Contains("\"//chip_id_map\"", json);
+    }
+
+    [Fact]
+    public void BuildInitJson_IsValidJson_LoadableByOcdConfig()
+    {
+        // 生成文件会被真实的 OcdConfig.Load 消费：合法 JSON + 关键键落到预期值，钉死生成器与解析器的契约
+        var path = Path.Combine(Path.GetTempPath(), $"ocdup-init-{Guid.NewGuid():N}.json");
+        try
+        {
+            File.WriteAllText(path, DoctorCli.BuildInitJson());
+            var cfg = OcdConfig.LoadFrom(path);
+
+            Assert.NotNull(cfg.ConfigFilePath);
+            Assert.DoesNotContain("ocd_json_error", cfg.Sources.Keys); // 无解析错误
+            Assert.Contains("EDIT-ME", cfg.TargetCfg ?? "");
+            Assert.Equal("auto", cfg.InterfaceCfg);
+            Assert.Empty(cfg.ChipIdMap);
+        }
+        finally
+        {
+            File.Delete(path);
         }
     }
 }

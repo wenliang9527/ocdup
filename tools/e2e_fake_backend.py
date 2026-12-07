@@ -37,8 +37,9 @@
         + halt 指引；**绝不**说成「固件不匹配」（模型据此会无谓重烧）
     26. flash_erase_sector 快乐路径（v0.4.36）：显式 last 数字下发；默认 last=-1 走 probe +
         flash info 扇区表解析成数字（F-2 修复的端到端回归——字面量 token 'last' 曾必失败）
-    27. ocdup watch / doctor CLI（v0.4.36）：--count 3 恰出 3 行 CSV 且 exit 0；doctor
-        五项体检在 e2e 环境最多 WARN、无 FAIL（exit 0）
+    27. ocdup watch / doctor CLI（v0.4.36；doctor v0.4.43 起 E3）：--count 3 恰出 3 行 CSV
+        且 exit 0；doctor 在 e2e 环境 binary/scripts 缺失如实 FAIL（exit 1、逐项带修法），
+        探针缺失降级 [WARN]（纯软件环境可拿 exit 0——「环境坏了」与「没插硬件」可区分）
    另（v0.4.36）：假后端 banks 改真机 `#N :` **双 bank** 形态（P2-10——「probe bank 0 不覆盖
         bank 1」的真机实测行为此前零自动化）；原 print-only 段全部补最小断言（F-5：工具面
         30 工具、BLOCKED 家、read_only 家、超限/坏参、raw 命令替换封堵 F-1）。
@@ -885,8 +886,9 @@ def main():
         assert not any(c == "mdw 0x20000010 1" for c in backend.commands), \
             "the truncated single-word read must be gone entirely"
 
-        banner("ocdup doctor CLI (v0.4.36, P2-9): contract pin - FAIL items -> exit 1, every FAIL carries a fix hint")
-        # e2e 环境无 OCD_BIN / scripts / 探针 → doctor 如实 FAIL（它是冷启动预检，这正是设计行为）；
+        banner("ocdup doctor CLI (v0.4.43, P2-9/E3): FAIL items -> exit 1; missing probe is WARN; every FAIL carries a fix hint")
+        # e2e 环境无 OCD_BIN / scripts → binary/scripts 两项如实 FAIL（冷启动预检，设计行为）；
+        # v0.4.43 起探针缺失降级 WARN——纯软件环境可拿 exit 0，「环境坏了」与「没插硬件」可区分。
         # 钉的是契约而非环境：FAIL 逐项带 how-to-fix、退出码 1、在监的假后端端口检查必须 [OK]。
         d1 = subprocess.run(
             ["dotnet", DLL, "doctor"],
@@ -894,8 +896,10 @@ def main():
         print("  exit:", d1.returncode)
         print(d1.stdout.strip())
         assert d1.returncode == 1, \
-            "doctor must exit 1 when checks FAIL (the e2e env has no OCD_BIN/scripts/probe), got %d" % d1.returncode
+            "doctor must exit 1 when checks FAIL (the e2e env has no OCD_BIN/scripts), got %d" % d1.returncode
         assert "[FAIL]" in d1.stdout and "[OK]" in d1.stdout, "doctor must render [FAIL]/[OK] verdicts per check"
+        assert "[FAIL] debug probe" not in d1.stdout, \
+            "probe absence must be [WARN] since v0.4.43, never FAIL (probe plugged in -> [OK]; both fine, environment-independent pin)"
         assert "how to fix" in d1.stdout, "every FAIL must carry an actionable fix hint"
         assert "summary:" in d1.stdout, "doctor must end with the ok/warn/fail summary line"
         assert "backend port" in d1.stdout and "answered" in d1.stdout, \

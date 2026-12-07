@@ -13,6 +13,23 @@
 
 </div>
 
+> **English TL;DR**: Ocdup is an MCP server that turns a hardware debug probe into the AI's
+> "hands" — natural language in, OpenOCD TCL out: connect a probe, flash firmware,
+> read/write memory, halt/resume, breakpoints & watchpoints. **Windows 10/11 only**;
+> requires .NET 8 SDK + OpenOCD (which distribution depends on your target chip — see the
+> support matrix below). Docs are Chinese; tool names, CLI output and error texts are English.
+> First command on a new machine: `ocdup doctor`.
+
+**术语表（项目内黑话首次出现先查这里）**：
+
+| 词 | 意思 |
+|---|---|
+| DSH | DeepSeek Harness（一个 MCP 客户端；本项目同样支持 ZCode / Claude Code / Cursor 等任意 stdio MCP 客户端） |
+| 撞机铁律 | 「烧录前 halt」——固件运行中烧录+复位会与探针抢目标；`flash_write` 默认先 halt 再编程（v0.4.39，`allow_exec=false` 降级 NOTE） |
+| 钥匙板 | 仓库自带的 AT32F423 手写板（`cfgs/target_at32f423_key.cfg`；deepsleep 救板 cfg） |
+| 锁芯板 | 仓库自带的 PY32F002A 手写板（`cfgs/target_py32f002a_lock.cfg` 调试 / `_flash.cfg` 烧录） |
+| atopenocd-py32 | 自构建的 OpenOCD（ArteryTek fork + 移植的 `puyaf0x` PY32 烧录驱动）；PY32 烧录必需，见支持矩阵 |
+
 ---
 
 ## 💡 它能做什么
@@ -105,15 +122,20 @@ ocdup watch --help                               # 全部选项
 退出码对齐 burn/verify/rtt 家族：`0` 正常结束（含 Ctrl+C）、`2` 用法/配置/权限（BLOCKED）、
 `3` 后端或控制通道丢失（连续 30 拍失败）。
 
-### 🩺 doctor CLI（P1-6，v0.4.15）
+### 🩺 doctor CLI（P1-6，v0.4.15；--init 与探针 WARN 为 v0.4.43）
 
-换机 / 上手排障第一步——把四步外部依赖拼成一张 [OK]/[WARN]/[FAIL] + 如何修的体检单
+换机 / 上手排障第一步——把外部依赖拼成一张 [OK]/[WARN]/[FAIL] + 如何修的体检单
 （只读：不拉起 openocd、不碰目标；端口已有监听时只做一次只读 version 查询；有 FAIL 退出码 1，
 用法错退出码 2，可进 CI）：
 
 ```bash
-ocdup doctor    # 检查 ocd.json / OCD_BIN(--version 实跑) / OCD_SCRIPTS / 探针 / 后端端口
+ocdup doctor            # 检查 ocd.json / OCD_BIN(--version 实跑) / OCD_SCRIPTS / 探针 / 后端端口
+ocdup doctor --init     # 自动生成最小安全集 ocd.json（绝不覆盖已有；binary/scripts 就绪才能生成）
 ```
+
+探针没插只报 [WARN]（纯软件环境也能拿 exit 0 绿灯）——「环境坏了」和「只是没插硬件」
+从此可区分；`--init` 生成的文件自带说明注释，首次 connect 后按 identify_chip 输出把
+DEV_ID 回填进 `chip_id_map`（一行）即解锁自动认芯。
 
 ### 📡 rtt CLI（SEGGER RTT 实时读取，v0.4.19）
 
@@ -187,14 +209,29 @@ graph LR
 
 ### 1. 前置条件
 
+> **平台**：当前仅支持 **Windows 10/11**——探针枚举（USB PnP）、后端进程托管（Win32 Job）、
+> 发布脚本（publish.cmd）都依赖 Windows；Linux/macOS 未验证。
+
 - **.NET 8 SDK**（构建与运行 Ocdup）
 - **OpenOCD**（提供探针驱动与 target 脚本），二选一：
   - `OCD_BIN` 指向 openocd 可执行文件、`OCD_SCRIPTS` 指向 scripts 目录；
   - 或把 openocd 放进 PATH。
-- **探针**：`ocd.json` 的 `interface_cfg` 设 `"auto"` 时，连接阶段自动识别已插探针
-  （AT-Link / CMSIS-DAP / ST-Link / J-Link，带 60s 进程内缓存）；也可显式写脚本名。
+  - **用哪个发行版取决于目标芯片**（装错了要到第一次 connect 才爆，见下方支持矩阵）。
+- **探针**（可选，纯软件体验可不插）：`ocd.json` 的 `interface_cfg` 设 `"auto"` 时，连接阶段
+  自动识别已插探针（AT-Link / CMSIS-DAP / ST-Link / J-Link，带 60s 进程内缓存）；也可显式写脚本名。
+- **Python 3.x**（仅开发/跑 e2e 需要，普通使用不需要）
 
-环境装完先跑 `ocdup doctor` 体检一遍（见下方 doctor CLI）——哪项 ❌ 会直接给「如何修」。
+**OpenOCD 支持矩阵**：
+
+| 目标芯片家族 | 需要的 OpenOCD 发行版 | 是否随本项目分发 |
+|---|---|---|
+| STM32 等官方支持家族 | 官方 OpenOCD 发行版（含 xPack 打包）即可 | 否（自行安装） |
+| AT32（雅特力） | ArteryTek 官方 openocd fork——`target/at32f403axx.cfg` 等 AT32 脚本是 fork 专属，官方发行版没有 | 否（随厂商 SDK/官网获取） |
+| PY32（普冉）**烧录** | 须**自构建** atopenocd-py32（`puyaf0x` 烧录驱动是移植的，任何发行版都没有），构建指引见 [docs/openocd-puya-build.md](docs/openocd-puya-build.md)，约半天 | 否（无预编译产物） |
+| PY32 **调试观察**（halt/读内存/dump，不烧录） | 官方 OpenOCD 即可（`cfgs/target_py32f002a_lock.cfg` 不挂 flash 驱动） | — |
+
+环境装完先跑 `ocdup doctor` 体检一遍（见下方 doctor CLI）——哪项 ❌ 会直接给「如何修」；
+配置还没建的话 `ocdup doctor --init` 直接生成一份最小安全集的 ocd.json。
 
 ### 2. 构建
 
@@ -202,9 +239,14 @@ graph LR
 dotnet build Ocdup.sln
 ```
 
+此时还没有 `ocdup` 命令可用——doctor 等 CLI 用 `dotnet run --project src/Ocdup -- doctor` 调起，
+或先做第 4 步发布再用 `publish\ocdup.exe`。
+
 ### 3. 配置
 
-复制 `ocd.json.example` 为 `ocd.json` 放在项目根（或用 `OCD_CONFIG` 指向它）。
+推荐 `dotnet run --project src/Ocdup -- doctor --init` 自动生成一份最小安全集
+（自带说明注释、绝不覆盖已有文件）；也可复制 `ocd.json.example` 为 `ocd.json` 手工改
+（或用 `OCD_CONFIG` 指向任意位置）。
 多芯片场景（v0.4.0）：`target_presets` 注册表（家族名 → openocd target cfg）+
 `chip_id_map`（DEV_ID → 家族名）——identify 认出板子与当前 `target_cfg` 不符时
 回报失配行，`set_target <家族名>` 一键切换并重启后端，换板子不用改文件、不用重启
@@ -223,9 +265,20 @@ dotnet build Ocdup.sln
   最小通用 cortex_m 目标（不挂 flash 驱动），供 halt / 读内存 / dump_memory /
   符号读写等调试观察。
 - `cfgs/target_py32f002a_flash.cfg` — 锁芯板烧录 cfg：多一行 `flash bank` 挂
-  **puyaf0x** 驱动——该驱动已移植进本机构建的后端二进制（构建全程见
-  [docs/openocd-puya-build.md](docs/openocd-puya-build.md)，v0.4.4）。量产产线
-  仍走 J-Link + prod_burn.py，开发烧录已可在 ocdup 内闭环。
+  **puyaf0x** 驱动——该驱动已移植进**自构建**的 atopenocd-py32 二进制（不随仓库分发，
+  构建全程见 [docs/openocd-puya-build.md](docs/openocd-puya-build.md)，v0.4.4；PY32 烧录
+  必须用它，见上方支持矩阵）。量产产线仍走 J-Link + prod_burn.py，开发烧录已可在 ocdup 内闭环。
+
+### 4. 发布（客户端注册的前提——客户端要指的就是这份产物）
+
+```bash
+dotnet publish src/Ocdup/Ocdup.csproj -c Release -o publish   # 必须在仓库根执行（输出目录相对 CWD）
+publish\ocdup.exe doctor                                      # 冒烟：这份产物在发布机上体检一遍
+```
+
+> `publish/` 不入库（gitignore），clone 后不存在——这就是为什么先发布再注册。
+> 根目录的 `publish.cmd` 是**维护者发布门禁**（强制干净工作树 + 全量单测 + 防锁检测），
+> 日常使用走上面两行就够。
 
 ## 📱 客户端注册
 
@@ -432,6 +485,9 @@ dotnet build Ocdup.sln && dotnet test Ocdup.sln --no-build -v q
 > 排查顺序：先看报的是 `obj/` 里的中间产物（`ocdup.dll is being used`）还是
 > `bin/` 里的 exe（`publish\ocdup.exe`）——`obj/` 基本都是并发成因，`bin/` 优先怀疑客户端。
 
+更多从**症状**出发的排障入口（KnownIssues 故障模式速查、断链「已下发未确认」语义、
+权限拦截解除、救板指引）收拢在 [docs/troubleshooting.md](docs/troubleshooting.md)。
+
 ## 📍 项目状态
 
 | 里程碑 | 状态 |
@@ -454,6 +510,7 @@ dotnet build Ocdup.sln && dotnet test Ocdup.sln --no-build -v q
 | 现场实战批2·观测与错误可操作性（v0.4.40） | ✅ watch 骑字界截断修复（audit 附二 P3：`(addr&3)+size>4` 跨两字读，u32@x…1/2/3、u16@x…3 不再静默截断，e2e 断言翻转钉死）；断链文案从「可能已生效」升级为确定性证据（流量日志有 cmd 无 rsp = 已下发、效果未确认，写类重连后回读定案）；新增 `KnownIssues` 已知故障表（DP cannot read IDR=目标断电/SWD 断线等，命中附行动指引，挂断链文案与启动失败输出尾部）；单测 449→**468** |
 | 现场实战批3·符号工作流与技能沉淀（v0.4.41，含复核收尾） | ✅ SKILL.md 新增『符号层 L1 实战纪律』（**list_variables「无用」系现场误诊**：错拿参考程序 axf，工程 objects/*.axf 里业务变量全部按名可查；禁手工 fromelf 地址簿——版本移位后手记地址会落进别的变量）；烧录守则补前置 halt 默认行为；故障路径补 DP 断电指引与断链「已下发未确认」语义；插件 0.4.8→**0.4.9**；复核收尾：csproj Version 0.4.38→**0.4.41**（`--version`/MCP ServerInfo 取程序集版本，三批 commit 已标版本但程序集漏 bump）、KnownIssues 补中文 Windows socket 消息模式（session cad81f 现场原文「远程主机强迫关闭」——英文模式在中文系统不命中） |
 | 并发收口批（v0.4.42，[docs/round6-plan.md](docs/round6-plan.md) 批 A，serve 动工前置） | ✅ **P1 心跳闸许可泄漏修复**：ProbeIdleAsync 判空 return 曾在 try 之外，拿闸与读 _client 之间被并发作废命中即永久泄漏 `_channelGate` 许可（之后全部命令挂死，且被 Timer 外壳 catch 吞得无影无踪）；**P2 「定向失效」死分支删除**：ExecuteAsync catch 里 `used.Client` 恒 default，`else Invalidate()` 把「失败与清理之间」并发新连接一起杀掉——正是 v0.4.31 要防的竞态原样回归，失效统一由 ExecuteOnceAsync 的 catch 负责；**RestartAsync 全程持 `_connectGate`**（对齐 StopAsync 不变量；AcquireAsync 拆闸壳+`AcquireCoreAsync` 无闸内核——闸不可重入，持闸走闸壳会自死锁），set_target 并发不再杀刚拉起进程/让并发工具用旧 cfg 拉起；闸纪律回归测试四件（ChannelGateDisciplineTests，假 TCL-RPC 服务端：注入 null/未连接不拿闸/成功归位/超时归位+定向失效）；单测 469→**473** |
+| 新人体验批（v0.4.43，round6-plan 批 E） | ✅ **doctor `--init`**：自动生成最小安全集 ocd.json（自带说明注释、绝不覆盖已有；binary/scripts 就绪才能生成；生成内容纯函数化+7 断言钉死——权限块整块不落盘防漂移、chip_id_map 留空待首次 connect 回填 DEV_ID）；**探针缺失 FAIL→WARN**（纯软件环境可拿 exit 0 绿灯，「环境坏了」与「没插硬件」可区分；e2e 契约改环境无关钉法：探针检查永不 FAIL）；**README 快速开始重构**：平台声明（仅 Windows 10/11）+ OpenOCD 支持矩阵（STM32 官方版 / AT32 厂商 fork / PY32 烧录须自构建、调试观察官方版可）+ 补「4. 发布」步（此前注册指向 gitignore 的 publish/ 必踩坑）+ 真实 CLI 调用方式（`dotnet run --project src/Ocdup -- doctor`）+ 顶部英文 TL;DR 与术语表（DSH/撞机铁律/钥匙板/锁芯板/atopenocd-py32）；新增 **docs/troubleshooting.md**（KnownIssues 速查表/断链「已下发未确认」/文件锁/BLOCKED 解除/救板入口收拢）；**ocd.json.example 安全默认修正**（`allow_raw_command` true→false 与文档一致、`flash_max_bytes` 1MB→0 不限、chip_id_map 改「留空回填」工作流）；LOCAL-MACHINE.example.md 脱敏模板入库、pacman 笔误修复；单测 473→**475** |
 | S5 打包与客户端注册 | 🟡 已注册进 DSH（desktop + web 两个 profile）与 ZCode（`mcp.servers` 条目 + `ocdup-zcode` 插件，均指 `publish/ocdup.exe`）；换机第一步先跑 `ocdup doctor`（v0.4.15） |
 
 后续里程碑（条件断点、L3 协议字典、与 acccom 的串口协同、多后端注册表 Q8 等）见

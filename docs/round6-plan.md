@@ -100,6 +100,12 @@ e2e 55 段、面板四套件 250、预算 25,307 ≤ 25,500。
 
 ## 批次 E:新人文档批(纯文档 + doctor 小改,可与批 A 并行)
 
+> **执行记录(2026-12-07)**:已全部落地。因含 doctor 代码变更,批 E 独立占 **v0.4.43**
+> (批 B 顺延 v0.4.44)。E3 实现与预案差异:①生成内容纯函数化 `BuildInitJson()` 并入单测
+> (权限块整块不落盘——ocd.json.example 曾把 allow_raw_command 写成 true 的教训直接固化成
+> 断言);②e2e 探针契约改**环境无关钉法**(断言 `[FAIL] debug probe` 永不出现,而非 `[WARN]`
+> 必出现——插着探针的机器上 probe 检查是 [OK]);③--init 实机冒烟通过(生成/幂等/路径探测)。
+
 | # | 项 | 改法 |
 | --- | --- | --- |
 | E1 | 快速开始补「4. 发布」+ 真实 CLI 调用 | `dotnet run --project src/Ocdup -- doctor`;发布步(dotnet publish + 冒烟)置于客户端注册**之前**;publish.cmd 定位"维护者发布门禁";前置条件补 Python(仅 e2e) |
