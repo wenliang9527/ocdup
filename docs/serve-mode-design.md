@@ -139,6 +139,18 @@ stdio 时代每会话新进程 = ocd.json 天然每次重读;daemon 只读一次
 0. hello-world Streamable HTTP(stateless)+ 假进度工具,ZCode `type: remote` 连通:直证客户端传输形态 + 实测 stateless 进度通知内联(§4 两项待验证一次消掉)。
 1. 核实 `publish.cmd` 形态(自包含/框架依赖):定 ASP.NET Core 引入后的部署要求(目标机运行时/体积增量)与启动报错文案。
 
+> **预检执行中（2026-12-07）**。预检实现入库 `tools/serve-precheck/`（独立小项目，不动主产品
+> csproj；`run.cmd` 启动，回环 7788，stateless）。**服务端半边已实证**（裸 HTTP 探针，
+> PR0-SERVER-OK）：单端点 `POST /mcp` 可用；stateless 无会话头依赖（notifications 独立
+> POST → 202）；**progress notification 全部随 POST 响应流内联送达**（3/3 按序、先于最终
+> result，SSE `data:` 行）——§4 待验证项②（stateless 进度内联）**服务端侧成立**；SDK 发送
+> 机制与主产品 FlashProgress 同款（`server.SendNotificationAsync("notifications/progress", …)`）。
+> 部署形态结论（步骤 1）：预检用 `Microsoft.NET.Sdk.Web`（自带 ASP.NET Core FrameworkReference）
+> → serve 化后目标机需要 **ASP.NET Core 8.0.x 共享运行时**（不只基础 .NET Runtime），
+> doctor 后续加该项检查（归 PR-2 步骤 7）。
+> **待用户侧定案**：ZCode `type: remote` 客户端是否讲 Streamable HTTP 并把通知面给到模型
+> （§4 待验证项①）——配置片段见本轮会话记录，结论回填于此。
+
 **PR-1 传输层(核心,~1 天)**
 2. csproj:`<FrameworkReference Include="Microsoft.AspNetCore.App" />` + `ModelContextProtocol.AspNetCore`(与现有 2.2.0 同线;装机时核实精确版本号)。
 3. Program.cs:`serve` 子命令分发 → `ServeCli.RunAsync`(WebApplication 组装,`WithHttpTransport(o => o.Stateless = true)` + `WithToolsFromAssembly()` + `MapMcp("/mcp")`,监听 `serve.host:port`)。
