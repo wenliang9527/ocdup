@@ -63,6 +63,20 @@ if (args.Length > 0 && args[0] is "--help" or "-h")
     return 0;
 }
 
+// 批 C3（v0.4.45）：未知首参不再静默落入 MCP stdio 服务器——此前 `ocdup wath ...`（拼错
+// 子命令）或 `ocdup -x` 会挂起等 stdin，表现为「假死」且无任何提示。行为变严：拼错命令
+// 直接报错退出 2；无参数启动 = MCP stdio 服务器的正常路径，行为不变。
+if (args.Length > 0)
+{
+    if (args[0].StartsWith('-'))
+    {
+        Console.Error.WriteLine($"ERROR: unknown option '{args[0]}' (ocdup). Run 'ocdup --help' for usage.");
+        return 2;
+    }
+    Console.Error.WriteLine($"ERROR: unknown command '{args[0]}' (ocdup). Run 'ocdup --help' to see the subcommands.");
+    return 2;
+}
+
 var builder = Host.CreateApplicationBuilder(args);
 
 // stdio 传输:进程的 stdout 属于 MCP 协议,任何控制台日志都会污染协议流。

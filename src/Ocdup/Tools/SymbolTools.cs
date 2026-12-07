@@ -292,7 +292,12 @@ public static class SymbolTools
         lock (SymbolCacheSync)
         {
             if (SymbolCache.Count >= MaxCachedElves && !SymbolCache.ContainsKey(resolved))
-                SymbolCache.Remove(SymbolCache.Keys.First());
+            {
+                // 批 C8：按 mtime 最旧淘汰——Dictionary 在 Remove 后迭代序不再保证插入序，
+                // 原 Keys.First() 的「最旧先走」注释与实现不符（缓存小、无害，但名不副实）。
+                var oldest = SymbolCache.MinBy(kv => kv.Value.MtimeUtc).Key;
+                SymbolCache.Remove(oldest);
+            }
             SymbolCache[resolved] = (mtime, length, parsed);
         }
         return parsed;

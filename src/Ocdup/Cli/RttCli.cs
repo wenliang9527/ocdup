@@ -179,8 +179,11 @@ public static class RttCli
                 await tcp.ConnectAsync("127.0.0.1", options.Port, ct).ConfigureAwait(false);
                 break;
             }
-            catch (SocketException) when (DateTime.UtcNow < connectDeadline)
+            catch (Exception ex) when (ex is (SocketException or IOException or ObjectDisposedException)
+                && DateTime.UtcNow < connectDeadline)
             {
+                // 批 C12：补 IOException / ObjectDisposedException——数据端口假服务端重启窗口里
+                // 可能以非 SocketException 形态拒绝，只捕 SocketException 会把可重试错误漏成失败。
                 await Task.Delay(100, ct).ConfigureAwait(false);
             }
         }

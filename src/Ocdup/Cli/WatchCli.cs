@@ -333,7 +333,8 @@ public static class WatchValue
     /// </summary>
     public static int WordCount(long address, int size) => (address & 3) + size > 4 ? 2 : 1;
 
-    /// <summary>单字形态（1 字变量恒走这里；保留给既有测试与简单调用）。</summary>
+    /// <summary>单字形态（<see cref="Extract(long[], long, int)"/> 的 1 字快速路径——批 C9 勘误：
+    /// 此前注释称「保留给既有测试与简单调用」，实际生产采样循环经通用重载走到这里，是主路径的一环）。</summary>
     public static uint Extract(uint word, long address, int size) => size switch
     {
         1 => (word >> (int)((address & 3) * 8)) & 0xFF,

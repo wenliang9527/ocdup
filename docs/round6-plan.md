@@ -79,6 +79,17 @@ e2e 55 段、面板四套件 250、预算 25,307 ≤ 25,500。
 
 ## 批次 C:正确性小项
 
+> **执行记录(2026-12-07)**:落地 **C1/C2/C3/C4/C5/C6/C8/C9/C12/C13 十项**(C7/C11 按下方
+> "明确不做"暂缓),版本 v0.4.45。三处勘误/决策:① **C1 真实路径与审计描述不同**——溢出不在
+> "配置 >2³¹"(总闸 CheckReadLimit 用 long 比较本就安全),而在 count×width 巨大 + 上限宽松时
+> 字节降级路径的 `(int)totalBytes` 截断为负;修=双保险(ReadMemory 前置 >int.MaxValue 拒绝+
+> 配置层 memory_read_max_bytes 上限 int.MaxValue,TakeLong 加 max 参数);② **C4 无现状 bug**——
+> 白名单 10 键当前全被 ApplyFrom 接住,风险是将来加键忘接的漂移口;修=**行为级防漂移测试**
+> (每个白名单键打可观测补丁值+白名单集与用例集互锁断言),比静态清单更强,未改 ApplyFrom;
+> ③ **C9 勘误**——单字 `Extract(uint,...)` 并非死代码,`long[]` 重载的 1 字快速路径就在调它
+> (审计"生产已不走"有误),只修正注释不再迁测试。C3 行为变严已实测(拼错命令 exit 2 带指引,
+> 无参数=stdio 不变)。单测 475→**479**(+C1 配置上限+C4 防漂移+C5 别名×2)。
+
 | # | 项 | 证据/位置 | 改法 |
 | --- | --- | --- | --- |
 | C1 | memory_read_max_bytes 溢出隐患 | MemoryTools.cs:63(`(int)totalBytes`) | OcdConfig 解析层拒绝 > int.MaxValue + 指引 dump_memory;越界单测 |

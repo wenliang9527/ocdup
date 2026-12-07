@@ -220,6 +220,12 @@ public sealed class OcdConfig
         var clone = (OcdConfig)MemberwiseClone();
         clone.Sources = new Dictionary<string, string>(Sources);
         clone._errors = new List<string>(_errors);
+        // 批 C5：MemberwiseClone 与原实例共享集合引用——运行时补丁恰好整表替换所以从无事故，
+        // 但别名陷阱埋着（将来就地改动会串回原实例）；四个集合显式拷贝断开。
+        clone.FlashAllowedPaths = new List<string>(FlashAllowedPaths);
+        clone.DumpAllowedPaths = new List<string>(DumpAllowedPaths);
+        clone.ChipIdMap = new Dictionary<string, string>(ChipIdMap);
+        clone.TargetPresets = new Dictionary<string, string>(TargetPresets);
         using var doc = JsonDocument.Parse(json, ParseOptions);
         if (doc.RootElement.ValueKind != JsonValueKind.Object)
             throw new ArgumentException("permission patch must be a JSON object");
@@ -246,6 +252,11 @@ public sealed class OcdConfig
         var clone = (OcdConfig)MemberwiseClone();
         clone.Sources = new Dictionary<string, string>(Sources);
         clone._errors = new List<string>(_errors);
+        // 批 C5：同 WithRuntimeChanges——断开集合别名。
+        clone.FlashAllowedPaths = new List<string>(FlashAllowedPaths);
+        clone.DumpAllowedPaths = new List<string>(DumpAllowedPaths);
+        clone.ChipIdMap = new Dictionary<string, string>(ChipIdMap);
+        clone.TargetPresets = new Dictionary<string, string>(TargetPresets);
         clone.TargetCfg = targetCfg;
         clone.Sources["target_cfg"] = "(runtime via set_target)";
         return clone;
@@ -273,7 +284,7 @@ public sealed class OcdConfig
 
         TakeStringArray(obj, "flash_allowed_paths", source, v => FlashAllowedPaths = v);
         TakeLong(obj, "flash_max_bytes", source, v => FlashMaxBytes = v, min: 0);
-        TakeLong(obj, "memory_read_max_bytes", source, v => MemoryReadMaxBytes = v, min: 0);
+        TakeLong(obj, "memory_read_max_bytes", source, v => MemoryReadMaxBytes = v, min: 0, max: int.MaxValue);
 
         TakeStringArray(obj, "dump_allowed_paths", source, v => DumpAllowedPaths = v);
         TakeLong(obj, "dump_max_bytes", source, v => DumpMaxBytes = v, min: 0);
@@ -328,12 +339,14 @@ public sealed class OcdConfig
         Sources[key] = source;
     }
 
-    private void TakeLong(JsonElement obj, string key, string source, Action<long> set, long min)
+    private void TakeLong(JsonElement obj, string key, string source, Action<long> set, long min, long max = long.MaxValue)
     {
         if (!obj.TryGetProperty(key, out var el)) return;
-        if (el.ValueKind != JsonValueKind.Number || !el.TryGetInt64(out var value) || value < min)
+        if (el.ValueKind != JsonValueKind.Number || !el.TryGetInt64(out var value) || value < min || value > max)
         {
-            NoteError($"'{key}' must be an integer >= {min} (0 = unlimited)");
+            NoteError(max == long.MaxValue
+                ? $"'{key}' must be an integer >= {min} (0 = unlimited)"
+                : $"'{key}' must be an integer between {min} and {max} (0 = unlimited; large snapshots belong to dump_memory)");
             return;
         }
 

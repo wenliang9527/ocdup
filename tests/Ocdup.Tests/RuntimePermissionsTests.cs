@@ -131,4 +131,67 @@ public sealed class RuntimePermissionsTests : IDisposable
         Assert.Null(ConfigTools.ValidateLimit("flash_max_bytes", 0));
         Assert.Null(ConfigTools.ValidateLimit("flash_max_bytes", 1048576));
     }
+
+    // ── 批 C4：白名单漂移防线上（白名单键若忘了在 ApplyFrom 里接 Take*，set_permissions 会
+    //    「接受但无效」且无任何报错——本测试对每个白名单键打可观测补丁值，任何键静默失效即红）──
+
+    [Fact]
+    public void RuntimePatch_EveryWhitelistedKey_IsActuallyApplied()
+    {
+        var cases = new (string Key, string Json, Action<OcdConfig> Assert)[]
+        {
+            ("read_only", """{ "read_only": true }""", c => Assert.True(c.ReadOnly)),
+            ("allow_memory_write", """{ "allow_memory_write": false }""", c => Assert.False(c.AllowMemoryWrite)),
+            ("allow_flash", """{ "allow_flash": false }""", c => Assert.False(c.AllowFlash)),
+            ("allow_flash_erase", """{ "allow_flash_erase": true }""", c => Assert.True(c.AllowFlashErase)),
+            ("allow_exec", """{ "allow_exec": false }""", c => Assert.False(c.AllowExec)),
+            ("allow_raw_command", """{ "allow_raw_command": true }""", c => Assert.True(c.AllowRawCommand)),
+            ("allow_set_permissions", """{ "allow_set_permissions": true }""", c => Assert.True(c.AllowSetPermissions)),
+            ("flash_max_bytes", """{ "flash_max_bytes": 4096 }""", c => Assert.Equal(4096L, c.FlashMaxBytes)),
+            ("memory_read_max_bytes", """{ "memory_read_max_bytes": 2048 }""", c => Assert.Equal(2048L, c.MemoryReadMaxBytes)),
+            ("dump_max_bytes", """{ "dump_max_bytes": 1024 }""", c => Assert.Equal(1024L, c.DumpMaxBytes)),
+        };
+
+        // 白名单与用例集必须同步：RuntimePatchableKeys 加键而不加用例（或反之）立即红——
+        // 这是比「白名单 ⊆ ApplyFrom 处理键」的静态清单更强的行为级防漂移。
+        Assert.Equal(
+            cases.Select(c => c.Key),
+            OcdConfig.RuntimePatchableKeys);
+
+        foreach (var (key, json, assert) in cases)
+        {
+            var patched = OcdConfig.LoadFrom(WriteConfig("{}")).WithRuntimeChanges(json);
+            assert(patched); // 键被白名单接受但 ApplyFrom 没接 → 值不动 → 此处红
+        }
+    }
+
+    // ── 批 C5：WithRuntimeChanges/WithTargetChange 不再与原实例共享集合引用（别名陷阱）──
+
+    [Fact]
+    public void RuntimePatch_DoesNotShareCollectionsWithOriginal()
+    {
+        var baseCfg = OcdConfig.LoadFrom(WriteConfig(
+            """{ "flash_allowed_paths": ["build/"], "chip_id_map": { "0x410": "STM32F103" } }"""));
+
+        var patched = baseCfg.WithRuntimeChanges("""{ "read_only": true }""");
+        patched.FlashAllowedPaths.Add("somewhere/evil");
+        patched.ChipIdMap["0xdead"] = "BE EF";
+
+        Assert.DoesNotContain("somewhere/evil", baseCfg.FlashAllowedPaths);
+        Assert.Equal(["build/"], baseCfg.FlashAllowedPaths);
+        Assert.False(baseCfg.ChipIdMap.ContainsKey("0xdead"));
+        Assert.Equal("STM32F103", baseCfg.ChipIdMap["0x410"]);
+    }
+
+    [Fact]
+    public void TargetChange_DoesNotShareCollectionsWithOriginal()
+    {
+        var baseCfg = OcdConfig.LoadFrom(WriteConfig("""{ "dump_allowed_paths": ["dumps/"] }"""));
+
+        var switched = baseCfg.WithTargetChange("target/stm32f1x.cfg");
+        switched.DumpAllowedPaths.Add("elsewhere/");
+
+        Assert.Equal(["dumps/"], baseCfg.DumpAllowedPaths);
+        Assert.Equal("target/stm32f1x.cfg", switched.TargetCfg);
+    }
 }

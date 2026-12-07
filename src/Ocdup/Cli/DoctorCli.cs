@@ -46,7 +46,7 @@ public static class DoctorCli
         (OCD_CONFIG) exactly like the MCP tools.
         """;
 
-    public static async Task<int> RunAsync(string[] args)
+    public static async Task<int> RunAsync(string[] args, CancellationToken ct = default)
     {
         // v0.4.29：doctor 也走 ArgScanner 的 help 识别——此前 --help 被忽略、直接跑体检，
         // 在环境不全的机器上还会因 FAIL 返回 1，与其余四个 CLI 的 --help 约定不一致。
@@ -79,7 +79,7 @@ public static class DoctorCli
             await CheckBinaryAsync().ConfigureAwait(false),
             await CheckScriptsAsync().ConfigureAwait(false),
             await CheckProbeAsync().ConfigureAwait(false),
-            await CheckBackendAsync(cfg).ConfigureAwait(false),
+            await CheckBackendAsync(cfg, ct).ConfigureAwait(false),
         };
 
         Console.Out.WriteLine(FormatReport(checks));
@@ -153,16 +153,17 @@ public static class DoctorCli
             string.Join("; ", probes.Select(p => $"{p.Kind} -> {p.Config}")));
     }
 
-    private static async Task<DoctorCheck> CheckBackendAsync(OcdConfig cfg)
+    private static async Task<DoctorCheck> CheckBackendAsync(OcdConfig cfg, CancellationToken ct)
     {
         var endpoint = $"{cfg.Host}:{cfg.Port}";
-        if (!await OpenOcdLauncher.ProbePortAsync(cfg.Host, cfg.Port, 300).ConfigureAwait(false))
+        if (!await OpenOcdLauncher.ProbePortAsync(cfg.Host, cfg.Port, 300, ct).ConfigureAwait(false))
             return new DoctorCheck("backend port", DoctorVerdict.Warn, $"nothing listening on {endpoint}",
                 "fine for a cold start - connect (or any tool call) will launch openocd; re-run `ocdup doctor` after connect to also check the target");
 
         try
         {
-            var version = (await BackendSession.Instance.ExecuteAsync(cfg, "version", startIfNeeded: false, op: OpNames.Doctor).ConfigureAwait(false)).Trim();
+            // 批 C13：透传 ct——此前 doctor 体检不可取消（RunAsync 拿不到令牌也就罢了，连查询都没带）。
+            var version = (await BackendSession.Instance.ExecuteAsync(cfg, "version", startIfNeeded: false, ct, op: OpNames.Doctor).ConfigureAwait(false)).Trim();
             var firstLine = version.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).FirstOrDefault() ?? "(empty)";
             return new DoctorCheck("backend port", DoctorVerdict.Ok, $"listener on {endpoint} answered: {firstLine}");
         }

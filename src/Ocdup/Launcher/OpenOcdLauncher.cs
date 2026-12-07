@@ -46,6 +46,13 @@ public sealed class OpenOcdLauncher : IDisposable
             await client.ConnectAsync(host, port, cts.Token).ConfigureAwait(false);
             return true;
         }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            // 批 C6：调用方取消不是「端口不通」——Restart/Stop 的 linger 循环靠取消终止，
+            // 吞掉会把取消误报成探测失败、StopAsync 假报 "backend stopped"。
+            // 探测超时（cts 触发而 ct 未取消）仍按 false 处理，语义不变。
+            throw;
+        }
         catch
         {
             return false;

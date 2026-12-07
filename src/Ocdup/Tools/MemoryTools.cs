@@ -44,6 +44,11 @@ public static class MemoryTools
         var totalBytes = (long)count * width / 8;
         if (PermissionGate.CheckReadLimit(cfg, totalBytes, "read_memory") is { } blocked)
             return blocked;
+        // 批 C1：超过 int 范围的读取没有意义（输出是 GB 级文本），且字节降级路径的 (int)totalBytes
+        // 会静默截断为负——在此明确拒绝，大快照走 dump_memory。
+        if (totalBytes > int.MaxValue)
+            return $"ERROR: the requested read is {totalBytes} bytes ({count} x {width}/8) - over the 2 GB command ceiling. " +
+                   "Large snapshots belong to dump_memory.";
 
         var monitor = width switch { 8 => "mdb", 16 => "mdh", _ => "mdw" };
         var command = $"{monitor} {Parsing.Hex(start)} {count}";
@@ -282,16 +287,17 @@ public static class MemoryTools
                    $"Backend output: {(output.Length == 0 ? "(none)" : output)}";
 
         // v0.4.30：sha256 与前 64 字节预览单趟读完（原先哈希一遍、预览又开一遍文件）。
+        // 批 C2：整段异步化——64MB 级 dump 的同步读循环在 async 方法里会占死线程池线程。
         long actual;
         string sha16;
         var preview = new byte[64];
         var previewLen = 0;
-        using (var stream = File.OpenRead(resolved))
+        await using (var stream = File.OpenRead(resolved))
         using (var sha = SHA256.Create())
         {
             var buffer = new byte[64 * 1024];
             int read;
-            while ((read = stream.Read(buffer, 0, buffer.Length)) > 0)
+            while ((read = await stream.ReadAsync(buffer.AsMemory(0, buffer.Length), ct).ConfigureAwait(false)) > 0)
             {
                 sha.TransformBlock(buffer, 0, read, buffer, 0);
                 var take = Math.Min(read, preview.Length - previewLen);

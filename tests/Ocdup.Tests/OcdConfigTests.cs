@@ -118,6 +118,22 @@ public sealed class OcdConfigTests : IDisposable
     }
 
     [Fact]
+    public void MemoryReadMaxBytes_RejectsOverIntCeiling_WithDumpGuidance()
+    {
+        // 批 C1：memory_read_max_bytes 上限 int.MaxValue——更大的值会在 read_memory 的字节降级
+        // 路径 (int)totalBytes 处静默截断；解析层直接拒绝并把「大快照走 dump_memory」写进报错。
+        var path = WriteConfig("""{ "memory_read_max_bytes": 8589934592 }""");
+
+        var cfg = OcdConfig.LoadFrom(path);
+
+        Assert.Equal(OcdConfig.DefaultMemoryReadMaxBytes, cfg.MemoryReadMaxBytes); // 回落默认
+        Assert.True(cfg.Sources.TryGetValue("ocd_json_error", out var error));
+        Assert.Contains("memory_read_max_bytes", error);
+        Assert.Contains("2147483647", error);
+        Assert.Contains("dump_memory", error);
+    }
+
+    [Fact]
     public void ResolvePath_UsesConfigFileDirectory()
     {
         var path = WriteConfig("""{ "flash_allowed_paths": ["build/"] }""");
